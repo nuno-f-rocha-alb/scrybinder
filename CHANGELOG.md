@@ -4,6 +4,8 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.8.16] — 2026-12-03
+
 ### Added
 - Shared lists can take replies: tick *Let people reply from the link* when you share a list, and whoever opens it can press *I want this* on the cards you offer (offering cards from a wants list you paired with it) or *I have this* on the cards you are looking for, leaving a name and a contact. The page shows how many people said it, and you read and remove the replies under *Replies* on the list. Nothing in your collection changes, replies are kept up to 30 days and only you can read them. *(The share service has to be redeployed for this to work on the public service.)*
 
