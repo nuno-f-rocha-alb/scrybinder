@@ -20,3 +20,10 @@ name = "RATE"
 type = "ratelimit"
 namespace_id = "1001"
 simple = { limit = 20, period = 60 }
+
+# At most 10 replies a minute per IP address (replies left on a shared list).
+[[unsafe.bindings]]
+name = "RATE_REQ"
+type = "ratelimit"
+namespace_id = "1002"
+simple = { limit = 10, period = 60 }

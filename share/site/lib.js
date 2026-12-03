@@ -82,8 +82,9 @@ export function sortLines(lines, by) {
 
 /** The sections to show: the ones of the document, or the lines regrouped by type, colour, mana value, rarity or set (or one list). */
 export function groupLines(doc, by, sortBy = "name") {
-  if (by === "sections" || !KEYS[by] && by !== "none") return doc.sections.filter((s) => s.cards.length).map((s) => ({ name: s.name, cards: sortLines(s.cards, sortBy) }));
-  const all = doc.sections.flatMap((s) => s.cards);
+  const tag = (s, i) => s.cards.map((c) => ({ ...c, _s: i }));  // `_s`: the section a line came from, which replies are kept by (see replyCount)
+  if (by === "sections" || !KEYS[by] && by !== "none") return doc.sections.map((s, i) => ({ name: s.name, cards: sortLines(tag(s, i), sortBy) })).filter((g) => g.cards.length);
+  const all = doc.sections.flatMap(tag);
   if (by === "none") return [{ name: "All cards", cards: sortLines(all, sortBy) }];
   const groups = new Map();
   for (const c of all) {
@@ -95,3 +96,13 @@ export function groupLines(doc, by, sortBy = "name") {
   const rank = (k) => (order ? (order.indexOf(k) < 0 ? order.length : order.indexOf(k)) : 0);
   return [...groups.entries()].sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0])).map(([name, cards]) => ({ name, cards: sortLines(cards, sortBy) }));
 }
+
+// --- replies: sections with `ask` let people say "I want this" ("want") or "I have this" ("have"); the service sends `counts` ("<section>:<card id>": n) ---
+
+/** What people can say about a line from `groupLines` (it carries `_s`), or undefined when the list takes no replies there. */
+export const askOf = (doc, c) => (["want", "have"].includes(doc.sections[c._s]?.ask) ? doc.sections[c._s].ask : undefined);
+export const replyCount = (doc, c) => Number(doc.counts?.[`${c._s}:${c.id}`]) || 0;
+export const replyLabel = (kind, n) => (n === 1 ? `1 person ${kind === "want" ? "wants" : "has"} this` : `${n} people ${kind === "want" ? "want" : "have"} this`);
+/** The cards the sender is looking for: what a person who wants a card can say they would give for it. */
+export const wantedLines = (doc) => doc.sections.flatMap((s) => (s.ask === "have" ? s.cards : []));
+export const takesReplies = (doc) => doc.sections.some((s) => s.ask === "want" || s.ask === "have");

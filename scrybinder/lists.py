@@ -196,20 +196,45 @@ def csv_text(lst: dict) -> str:
 
 # --- sharing ---
 
-def doc(db, list_id: int, prices: bool = False, note: str = "", title: str = "") -> dict:
+def _lines(db, lst: dict, prices: bool) -> list[dict]:
     from . import share
-    lst = get(db, list_id)
     info = share._info(db, [i["scryfall_id"] for i in lst["items"]])
     lines = [share._line(info, i["scryfall_id"], i["quantity"], i["finish"], prices, cond=i["condition"] if i["condition"] != "NM" else "",
                          lang=i["language"] if i["language"] != "en" else "") for i in lst["items"]]
-    return share._doc("list", title or lst["name"], [{"name": "Cards", "cards": [l for l in lines if l]}], prices, note or lst["note"])
+    return [l for l in lines if l]
+
+
+def doc(db, list_id: int, prices: bool = False, note: str = "", title: str = "", replies=None, wants_list_id=None) -> dict:
+    """The share document of a list. `replies` lets viewers answer from the link: "offer" (these cards are mine to give: "I want this", plus the cards of
+    `wants_list_id` as a second section where they can say "I have this") or "looking" (these are the cards I am looking for: "I have this")."""
+    from . import share
+    if replies not in (None, "", "offer", "looking"):
+        raise ValueError("replies: offer or looking")
+    lst = get(db, list_id)
+    sections = [{"name": "Cards", "cards": _lines(db, lst, prices)}]
+    if replies and not sections[0]["cards"]:
+        raise ValueError("there is nothing to share")  # otherwise the wants list would silently become the first section
+    if replies:
+        sections[0]["ask"] = "want" if replies == "offer" else "have"
+        if replies == "offer" and wants_list_id is not None:
+            if isinstance(wants_list_id, bool) or not isinstance(wants_list_id, int):
+                raise ValueError("wants_list_id: a list")
+            if wants_list_id == list_id:
+                raise ValueError("choose another list for what you are looking for")
+            try:
+                wants = get(db, wants_list_id)
+            except KeyError:
+                raise ValueError("the list you paired for what you are looking for no longer exists: pick another one or turn replies off")
+            sections.append({"name": "Wants", "cards": _lines(db, wants, prices), "ask": "have"})
+    return share._doc("list", title or lst["name"], sections, prices, note or lst["note"])
 
 
 def import_doc(db, d: dict, info: dict) -> dict:
     """A shared list becomes a new list (cards this card base does not know are left out; the caller reports them)."""
     list_id = create(db, d["title"], d.get("note", ""))
     items = [{"scryfall_id": c["id"], "finish": c.get("finish", "nonfoil"), "condition": c.get("cond", "NM"), "language": c.get("lang", "en"), "quantity": c["qty"]}
-             for s in d["sections"] for c in s["cards"] if c["id"] in info]
+             for s in d["sections"] if not (s.get("ask") == "have" and any(o.get("ask") == "want" for o in d["sections"]))  # the sender's wants are not cards you hold
+             for c in s["cards"] if c["id"] in info]
     n = 0
     for it in items:  # one by one: a printing that lacks the finish of the shared line is added as non-foil rather than failing the import
         try:

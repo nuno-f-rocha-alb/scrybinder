@@ -7,14 +7,15 @@ import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { handle } from "./worker/src/index.js";
 
-const store = new Map();
+const store = new Map(), metadata = new Map();
 const env = {
   VIEWER_ORIGIN: "http://127.0.0.1:8788",
   VIEWER_URL: "http://127.0.0.1:8788/",
   SHARES: {
-    put: async (k, v) => store.set(k, v),
+    put: async (k, v, o) => { store.set(k, v); metadata.set(k, o?.metadata); },
     get: async (k, t) => (store.has(k) ? (t === "json" ? JSON.parse(store.get(k)) : store.get(k)) : null),
-    delete: async (k) => store.delete(k),
+    delete: async (k) => { store.delete(k); metadata.delete(k); },
+    list: async ({ prefix = "" } = {}) => ({ keys: [...store.keys()].filter((k) => k.startsWith(prefix)).map((name) => ({ name, metadata: metadata.get(name) })), list_complete: true }),
   },
 };
 
