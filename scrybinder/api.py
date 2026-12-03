@@ -1124,6 +1124,15 @@ def create_app(db=None, token: str | None = None, allowed_hosts: set[str] | None
     def shares_list():
         return share.listing(db)
 
+    @app.get("/api/shares/{share_id}/requests")
+    def shares_replies(share_id: str):
+        return _share_wrap(share.replies, db, share_id)
+
+    @app.delete("/api/shares/{share_id}/requests/{rid}")
+    def shares_reply_remove(share_id: str, rid: str):
+        _share_wrap(share.remove_reply, db, share_id, rid)
+        return {"ok": True}
+
     @app.delete("/api/shares/{share_id}")
     def shares_delete(share_id: str):
         _share_wrap(share.delete_link, db, share_id)

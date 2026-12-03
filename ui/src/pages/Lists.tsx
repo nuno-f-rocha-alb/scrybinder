@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { IconArrowLeft, IconCopy, IconDownload, IconPlus, IconSearch, IconShare, IconTrash, IconX } from "@tabler/icons-react";
+import { IconArrowLeft, IconCopy, IconDownload, IconInbox, IconPlus, IconSearch, IconShare, IconTrash, IconX } from "@tabler/icons-react";
 import { api, CONDITIONS, Collection, eur, FINISH, Loc, Print, qs } from "../api";
 import { Select } from "../components/select";
 import { Badge, CardImg, Field, HoverZoom, Modal, useToast } from "../components/ui";
-import ShareDialog from "../components/sharedialog";
+import ShareDialog, { Replies, type Shared } from "../components/sharedialog";
 import type { ListSummary } from "../components/addtolist";
 
 type Item = {
@@ -124,10 +124,13 @@ function Detail({ id, onBack }: { id: number; onBack: () => void }) {
   const [l, setL] = useState<ListT | null>(null);
   const [adding, setAdding] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [replyLinks, setReplyLinks] = useState<Shared[]>([]);  // the links of this list that people can reply to
+  const [showReplies, setShowReplies] = useState(false);
   const [meta, setMeta] = useState({ name: "", note: "" });
   const { toast, node } = useToast();
   const load = () => api<ListT>(`/lists/${id}`).then((r) => { setL(r); setMeta({ name: r.name, note: r.note }); }).catch((e) => toast(e.message, true));
-  useEffect(() => { load(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const loadLinks = () => api<Shared[]>("/shares").then((s) => setReplyLinks(s.filter((x) => x.ref === `list:${id}` && x.replies && !(x.expires_at && x.expires_at < new Date().toISOString())))).catch(() => {});
+  useEffect(() => { load(); loadLinks(); }, [id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!l) return <p className="text-mute">Loading…</p>;
   const send = async (path: string, method: string, body?: object, ok?: string) => {
     try { await api(`/lists/${id}${path}`, { method, body: body && JSON.stringify(body) }); if (ok) toast(ok); await load(); }
@@ -157,6 +160,7 @@ function Detail({ id, onBack }: { id: number; onBack: () => void }) {
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <button className="btn-primary" onClick={() => setAdding(true)}><IconPlus className="size-4" />Add cards</button>
         <button className="btn-ghost" onClick={() => setSharing(true)} disabled={!l.items.length}><IconShare className="size-4" />Share…</button>
+        {replyLinks.length > 0 && <button className="btn-ghost" onClick={() => setShowReplies(true)}><IconInbox className="size-4" />Replies</button>}
         <button className="btn-ghost" onClick={copy} disabled={!l.items.length}><IconCopy className="size-4" />Copy as text</button>
         <button className="btn-ghost" onClick={csv} disabled={!l.items.length}><IconDownload className="size-4" />CSV</button>
         <span className="ml-2 text-sm text-mute tabular-nums">{l.cards} cards in {l.items.length} lines · about {eur(l.value)}</span>
@@ -167,7 +171,8 @@ function Detail({ id, onBack }: { id: number; onBack: () => void }) {
         {l.items.map((it) => <ItemRow key={it.id} it={it} onPatch={(b) => send(`/items/${it.id}`, "PATCH", b)} onRemove={() => send(`/items/${it.id}`, "DELETE")} />)}
       </ul>
       {adding && <Picker onClose={() => setAdding(false)} onPick={async (b) => { await send("/items", "POST", b, "Added"); }} />}
-      {sharing && <ShareDialog title={l.name} spec={{ kind: "list", list_id: id }} onClose={() => setSharing(false)} />}
+      {sharing && <ShareDialog title={l.name} spec={{ kind: "list", list_id: id }} onClose={() => { setSharing(false); loadLinks(); }} />}
+      {showReplies && <Replies links={replyLinks} onClose={() => setShowReplies(false)} />}
       {node}
     </div>
   );

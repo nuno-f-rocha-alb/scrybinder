@@ -1,10 +1,11 @@
 // Scrybinder share viewer: shows a share document fetched from the share service (?id=) or opened from a file.
 // Everything from the document is written with textContent / attributes, never as HTML.
 import { SHARE_API } from "./config.js";
-import { apiImageUrl, available, eur, groupLines, imageUrl, isTrade, totals, toText, tradeSides } from "./lib.js";
+import { apiImageUrl, askOf, available, eur, groupLines, imageUrl, isTrade, replyCount, replyLabel, totals, toText, tradeSides, wantedLines } from "./lib.js";
 
 const $ = (id) => document.getElementById(id);
 let current = null;
+let viewId = null;  // the id of the link being shown: only then can people reply (a file opened from disk has nowhere to send a reply)
 const KEY = "scrybinder.share.view";
 const prefs = (() => { try { return { view: "grid", group: "sections", sort: "name", ...JSON.parse(localStorage.getItem(KEY) || "{}") }; } catch { return { view: "grid", group: "sections", sort: "name" }; } })();
 const savePrefs = () => { try { localStorage.setItem(KEY, JSON.stringify(prefs)); } catch { /* no storage */ } };
@@ -29,6 +30,18 @@ function message(text, isError = false) {
 
 const finishTag = (c) => (c.finish ? el("span", { class: "tag foil", text: c.finish === "etched" ? "Etched" : "Foil" }) : null);
 
+// "I want this" / "I have this" and how many people said it, on a card of a list that takes replies.
+const sentFor = new Set();  // cards this page has already replied to: sending again replaces the reply, it does not add one
+function replyBar(c) {
+  const kind = askOf(current, c);
+  if (!viewId || !kind) return null;
+  const n = replyCount(current, c);
+  const count = el("span", { class: "rc", text: n ? replyLabel(kind, n) : "" });
+  const button = el("button", { type: "button", class: "ask", text: kind === "want" ? "I want this" : "I have this", "aria-label": `${kind === "want" ? "I want this" : "I have this"}: ${c.name || "this card"}` });
+  button.addEventListener("click", () => openReply(c, kind, button, count));
+  return el("div", { class: "reply" }, button, count);
+}
+
 function tile(c, prices, compact) {
   const img = el("img", { alt: c.name || "card", loading: "lazy", decoding: "async", src: imageUrl(c.id) });
   let fallback = false;
@@ -42,12 +55,14 @@ function tile(c, prices, compact) {
   if (c.cond) tags.append(el("span", { class: "tag", text: c.cond }));
   const meta = [c.name, [c.set, c.cn].filter(Boolean).join(" #"), c.ty].filter(Boolean).join(" · ");
   const li = el("li", { class: "card", title: meta }, img, tags);
-  if (compact) return li;
+  const bar = replyBar(c);
+  if (compact) { if (bar) li.append(bar); return li; }
   const cap = el("div", { class: "cap" }, el("span", { class: "nm", text: c.name || c.id }));
   if (c.set) cap.append(el("span", { class: "ed", text: `${c.set} ${c.cn || ""}` }));
   if (prices && c.price != null) cap.append(el("span", { class: "pr", text: eur(c.price * c.qty) }));
   if (c.loc) cap.append(el("span", { class: "ed", text: c.loc }));
   li.append(cap);
+  if (bar) li.append(bar);
   return li;
 }
 
@@ -57,6 +72,8 @@ function row(c, prices) {
   if (ft) li.append(ft);
   li.append(el("span", { class: "e", text: [c.set, c.cn].filter(Boolean).join(" ") }), el("span", { class: "t", text: c.ty || "" }));
   if (prices) li.append(el("span", { class: "p", text: c.price != null ? eur(c.price * c.qty) : "" }));
+  const bar = replyBar(c);
+  if (bar) li.append(bar);
   return li;
 }
 
@@ -128,8 +145,9 @@ function controls() {
   $("controls").hidden = false;
 }
 
-function render(doc) {
+function render(doc, id = null) {
   current = doc;
+  viewId = id;
   const t = totals(doc);
   document.title = `${doc.title} · Scrybinder share`;
   $("title").textContent = doc.title;
@@ -161,7 +179,7 @@ async function load() {
     const r = await fetch(`${SHARE_API.replace(/\/$/, "")}/api/share/${encodeURIComponent(id)}`);
     if (r.status === 404) { message("This link has expired or was deleted. Ask the sender for a new one.", true); return; }
     if (!r.ok) throw new Error(String(r.status));
-    render(await r.json());
+    render(await r.json(), id);
   } catch {
     message("Could not load this link. Check your connection and try again.", true);
   }
@@ -187,8 +205,63 @@ $("copy").addEventListener("click", async () => {
   setTimeout(() => { $("copy").textContent = "Copy as text"; }, 1800);
 });
 $("download").addEventListener("click", () => {
-  const a = el("a", { href: URL.createObjectURL(new Blob([JSON.stringify(current)], { type: "application/json" })), download: `${current.title.replace(/[^\w.-]+/g, "_") || "share"}.scrybinder.json` });
+  const { counts, ...file } = current;  // the counts of replies belong to the link, not to the document
+  const a = el("a", { href: URL.createObjectURL(new Blob([JSON.stringify(file)], { type: "application/json" })), download: `${current.title.replace(/[^\w.-]+/g, "_") || "share"}.scrybinder.json` });
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
+// --- the reply form: a name, a contact and, for "I want this", the cards of the sender's wants list the person could give for it ---
+const REPLY_KEY = "scrybinder.share.reply";
+let target = null;
+const replyError = (text) => { $("reply-error").textContent = text; $("reply-error").hidden = !text; };
+
+function openReply(c, kind, button, count) {
+  target = { c, kind, button, count };
+  $("reply-title").textContent = `${kind === "want" ? "I want" : "I have"}: ${c.name || c.id}`;
+  let saved = {};
+  try { saved = JSON.parse(sessionStorage.getItem(REPLY_KEY) || "{}"); } catch { /* no storage */ }
+  $("reply-name").value = saved.name || "";
+  $("reply-contact").value = saved.contact || "";
+  $("reply-extra").value = "";
+  replyError("");
+  const mine = kind === "want" ? wantedLines(current) : [];
+  $("reply-offers").hidden = !mine.length;
+  $("reply-offer-list").replaceChildren(...mine.map((w) => el("label", { class: "opt" }, el("input", { type: "checkbox", value: w.id }), el("span", { text: [w.name || w.id, w.set].filter(Boolean).join(" · ") }))));
+  $("reply").showModal();
+}
+
+$("reply-cancel").addEventListener("click", () => $("reply").close());
+$("reply-form").addEventListener("submit", async (e) => {
+  e.preventDefault();  // nothing is submitted by the browser: the reply is sent below
+  const { c, kind, button, count } = target;
+  const offers = [...document.querySelectorAll("#reply-offer-list input:checked")].map((i) => i.value);
+  if (offers.length > 10) { replyError("Pick up to 10 cards."); return; }
+  const send = $("reply-send");
+  send.disabled = true;
+  replyError("");
+  try {
+    const r = await fetch(`${SHARE_API.replace(/\/$/, "")}/api/share/${encodeURIComponent(viewId)}/requests`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ sec: c._s, card: c.id, kind, name: $("reply-name").value, contact: $("reply-contact").value, offers, website: $("reply-extra").value }),
+    });
+    if (!r.ok) {
+      let m = "Could not send your reply. Try again in a moment.";
+      try { m = (await r.json()).error || m; } catch { /* keep the general sentence */ }
+      replyError(m.charAt(0).toUpperCase() + m.slice(1));
+      return;
+    }
+    try { sessionStorage.setItem(REPLY_KEY, JSON.stringify({ name: $("reply-name").value.trim(), contact: $("reply-contact").value.trim() })); } catch { /* no storage */ }
+    const key = `${c._s}:${c.id}`;
+    if (!sentFor.has(key)) { sentFor.add(key); current.counts = { ...current.counts, [key]: replyCount(current, c) + 1 }; }
+    count.textContent = replyLabel(kind, replyCount(current, c));
+    button.textContent = "Sent";
+    $("reply").close();
+    message("Sent. Only the person who shared this list can read your name and contact.");
+  } catch {
+    replyError("Could not reach the share service. Check your connection and try again.");
+  } finally {
+    send.disabled = false;
+  }
+});
+
 load();

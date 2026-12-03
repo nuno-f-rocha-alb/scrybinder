@@ -6,6 +6,7 @@ import datetime
 import json
 import os
 import re
+import urllib.parse
 
 import httpx
 
@@ -166,7 +167,7 @@ def build(db, spec: dict) -> dict:
         return collection_doc(db, ids, spec.get("filters"), prices, bool(spec.get("locations")), note, title)
     if kind == "list":
         from . import lists
-        return lists.doc(db, spec.get("list_id"), prices, note, title)
+        return lists.doc(db, spec.get("list_id"), prices, note, title, spec.get("replies"), spec.get("wants_list_id"))
     raise ValueError("kind: deck, trade, list or collection")
 
 
@@ -232,7 +233,10 @@ def parse(doc) -> dict:
         n += len(cards)
         if n > MAX_LINES:
             raise ValueError(f"too many cards (the limit is {MAX_LINES} lines)")
-        out.append({"name": _text(s.get("name"), "section") or "Cards", "cards": cards})
+        sec = {"name": _text(s.get("name"), "section") or "Cards", "cards": cards}
+        if doc["kind"] == "list" and s.get("ask") in ("want", "have"):
+            sec["ask"] = s["ask"]
+        out.append(sec)
     meta = doc.get("meta") if isinstance(doc.get("meta"), dict) else {}
     clean = {"format": FORMAT, "v": VERSION, "kind": doc["kind"], "title": _text(doc.get("title"), "title") or doc["kind"].capitalize(),
              "created": _text(doc.get("created"), "created", 10), "prices": bool(doc.get("prices")), "sections": out}
@@ -292,7 +296,7 @@ def _client() -> httpx.Client:
     return httpx.Client(headers={"User-Agent": HEADERS["User-Agent"]}, timeout=30, transport=TRANSPORT)
 
 
-_SPEC_KEYS = ("kind", "deck_id", "trade_id", "list_id", "ids", "filters", "title", "note", "prices", "locations", "cash", "include")
+_SPEC_KEYS = ("kind", "deck_id", "trade_id", "list_id", "ids", "filters", "title", "note", "prices", "locations", "cash", "include", "replies", "wants_list_id")
 
 
 def _ref(spec: dict) -> str | None:
@@ -366,20 +370,82 @@ def fetch_link(text: str) -> str:
 
 def listing(db) -> list[dict]:
     out = []
-    for r in db.execute("SELECT id, kind, title, url, created_at, expires_at, spec FROM shares ORDER BY created_at DESC, rowid DESC"):
+    for r in db.execute("SELECT id, kind, title, url, created_at, expires_at, spec, ref FROM shares ORDER BY created_at DESC, rowid DESC"):
         d = dict(r)
-        d["can_update"] = bool(d.pop("spec"))
+        spec = d.pop("spec")
+        d["can_update"] = bool(spec)
+        d["replies"] = bool(spec and json.loads(spec).get("replies"))  # people can answer from this link (see replies())
         out.append(d)
     return out
+
+
+_RID = re.compile(r"\d{1,2}:[0-9A-Za-z-]{1,64}:[0-9a-f]{16}")
+
+
+def replies(db, share_id: str) -> list[dict]:
+    """The replies people left on a shared list ("I want this" / "I have this"), newest first. Asked of the share service with this link's secret token."""
+    row = db.execute("SELECT delete_token FROM shares WHERE id=?", (share_id,)).fetchone()
+    if not row:
+        raise KeyError(share_id)
+    base, headers = _api(), {"X-Delete-Token": row["delete_token"]}
+    try:
+        with _client() as c:
+            r = c.get(f"{base}/api/share/{share_id}/requests", headers=headers)
+            d = c.get(f"{base}/api/share/{share_id}") if r.status_code == 200 else None
+    except httpx.HTTPError as e:
+        raise Unreachable(f"the share service could not be reached ({type(e).__name__})")
+    if r.status_code != 200:
+        raise _failure(r)
+    try:
+        names, sections = {}, []
+        if d is not None and d.status_code == 200:  # the card names live in the shared document, the replies only keep ids
+            sections = d.json().get("sections", [])
+            names = {c["id"]: c.get("name") or c["id"] for s in sections for c in s["cards"]}
+        queue = r.json().get("requests", [])
+        if not isinstance(queue, list):
+            raise TypeError
+    except (ValueError, AttributeError, TypeError, KeyError):
+        raise Unreachable("the share service sent an unexpected answer")
+    out = []
+    for q in queue:
+        if not isinstance(q, dict) or not isinstance(q.get("rid"), str) or not _RID.fullmatch(q["rid"]):
+            continue
+        offers = [o for o in q.get("offers") or [] if isinstance(o, str)]
+        sec = q.get("sec")
+        out.append({"rid": q["rid"], "card": q.get("card"), "card_name": names.get(q.get("card"), q.get("card")), "kind": q.get("kind"),
+                    "section": sections[sec]["name"] if isinstance(sec, int) and 0 <= sec < len(sections) else "",
+                    "name": str(q.get("name", ""))[:40], "contact": str(q.get("contact", ""))[:80], "offers": [{"id": o, "name": names.get(o, o)} for o in offers],
+                    "at": str(q.get("at", ""))})
+    return sorted(out, key=lambda x: x["at"], reverse=True)
+
+
+def remove_reply(db, share_id: str, rid: str) -> None:
+    """Remove one reply from a shared list (a fake or an old one)."""
+    row = db.execute("SELECT delete_token FROM shares WHERE id=?", (share_id,)).fetchone()
+    if not row:
+        raise KeyError(share_id)
+    if not _RID.fullmatch(rid or ""):
+        raise ValueError("this is not a reply of that link")
+    try:
+        with _client() as c:
+            r = c.delete(f"{_api()}/api/share/{share_id}/requests/{urllib.parse.quote(rid, safe='')}", headers={"X-Delete-Token": row["delete_token"]})
+    except httpx.HTTPError as e:
+        raise Unreachable(f"the share service could not be reached ({type(e).__name__}): the reply was not removed")
+    if r.status_code not in (200, 404):  # already gone counts as removed
+        raise _failure(r)
 
 
 def existing(db, spec: dict) -> dict | None:
     """The newest link that has not expired for the same deck, trade or list, if there is one."""
     ref = _ref(spec)
     now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
-    row = ref and db.execute("SELECT id, url, expires_at FROM shares WHERE ref=? AND spec IS NOT NULL AND (expires_at IS NULL OR expires_at > ?)"
+    row = ref and db.execute("SELECT id, url, expires_at, spec FROM shares WHERE ref=? AND spec IS NOT NULL AND (expires_at IS NULL OR expires_at > ?)"
                              " ORDER BY created_at DESC, rowid DESC LIMIT 1", (ref, now)).fetchone()
-    return dict(row) if row else None
+    if not row:
+        return None
+    d = dict(row)
+    d["replies"] = bool(json.loads(d.pop("spec")).get("replies"))  # the dialog says so when this link already takes replies
+    return d
 
 
 def update_link(db, share_id: str, spec: dict | None = None) -> dict:

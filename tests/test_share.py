@@ -328,3 +328,170 @@ def test_trade_document_carries_the_condition_unless_it_is_near_mint(db):
     trades.add_out(db, t, nm)
     out = share.trade_doc(db, t)["sections"][0]["cards"]
     assert {c["id"]: c.get("cond") for c in out} == {a: "LP", b: None}
+
+
+# --- replies on a shared list ---
+
+def _two_lists(db):
+    a, b, c = _cards(db)
+    from scrybinder import lists
+    mine, wants = lists.create(db, "Binder"), lists.create(db, "Wants")
+    lists.add_items(db, mine, [{"scryfall_id": a, "quantity": 2}, {"scryfall_id": b, "quantity": 1}])
+    lists.add_items(db, wants, [{"scryfall_id": c, "quantity": 1}])
+    return mine, wants, (a, b, c)
+
+
+def test_list_document_says_which_cards_people_can_reply_to(db):
+    mine, wants, (a, b, c) = _two_lists(db)
+    asks = lambda spec: [(s["name"], s.get("ask")) for s in share.build(db, {"kind": "list", "list_id": mine, **spec})["sections"]]
+    assert asks({}) == [("Cards", None)]
+    assert asks({"replies": "offer"}) == [("Cards", "want")]
+    assert asks({"replies": "offer", "wants_list_id": wants}) == [("Cards", "want"), ("Wants", "have")]
+    assert asks({"replies": "looking", "wants_list_id": wants}) == [("Cards", "have")]  # a wants list is only paired with cards on offer
+    for bad in ({"replies": "yes"}, {"replies": "offer", "wants_list_id": mine}, {"replies": "offer", "wants_list_id": True}):
+        with pytest.raises(ValueError):
+            share.build(db, {"kind": "list", "list_id": mine, **bad})
+    with pytest.raises(ValueError, match="no longer exists"):
+        share.build(db, {"kind": "list", "list_id": mine, "replies": "offer", "wants_list_id": 999})
+
+
+def test_ask_survives_parse_for_lists_only_and_import_skips_the_senders_wants(db):
+    mine, wants, (a, b, c) = _two_lists(db)
+    doc = share.build(db, {"kind": "list", "list_id": mine, "replies": "offer", "wants_list_id": wants})
+    assert [s.get("ask") for s in share.parse(doc)["sections"]] == ["want", "have"]
+    assert share.parse({**doc, "kind": "deck"})["sections"][0].get("ask") is None
+    assert share.parse({**doc, "sections": [{**doc["sections"][0], "ask": "nope"}]})["sections"][0].get("ask") is None
+    got = share.import_text(db, json.dumps(doc))
+    assert got["cards"] == 3  # the two lines of the binder (2 + 1 cards), not the wanted card
+    only = share.build(db, {"kind": "list", "list_id": wants, "replies": "looking"})
+    assert share.import_text(db, json.dumps(only))["cards"] == 1  # a wants list on its own is imported as it is
+
+
+class Replies:
+    """A stand-in for the Worker's reply routes."""
+
+    def __init__(self, items=None, doc=None):
+        self.items, self.doc, self.seen = items or [], doc, []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.seen.append(request)
+        path = request.url.raw_path.decode()
+        if request.method == "POST" and path == "/api/share":
+            return httpx.Response(200, json={"id": ID, "delete_token": "secret", "expires": "2099-01-01T00:00:00Z"})
+        if request.method == "PUT":
+            return httpx.Response(200, json={"id": ID, "expires": "2099-02-01T00:00:00Z"})
+        if "/requests" in path and request.headers.get("x-delete-token") != "secret":
+            return httpx.Response(403, json={"error": "wrong delete token"})
+        if request.method == "GET" and path.endswith("/requests"):
+            return httpx.Response(200, json={"requests": self.items})
+        if request.method == "GET":
+            return httpx.Response(200, json=self.doc)
+        if request.method == "DELETE" and "/requests/" in path:
+            return httpx.Response(200, json={"ok": True})
+        return httpx.Response(404)
+
+
+def test_the_owner_reads_and_removes_replies(db, monkeypatch):
+    mine, wants, (a, b, c) = _two_lists(db)
+    spec = {"kind": "list", "list_id": mine, "replies": "offer", "wants_list_id": wants}
+    doc = share.build(db, spec)
+    rid1, rid2 = f"0:{a}:" + "a" * 16, f"1:{c}:" + "b" * 16
+    w = Replies([
+        {"rid": rid1, "sec": 0, "card": a, "kind": "want", "name": "Ana", "contact": "ana#1", "offers": [c, 5], "at": "2026-12-01T10:00:00Z"},
+        {"rid": rid2, "sec": 1, "card": c, "kind": "have", "name": "Rui", "contact": "rui@x.pt", "offers": [], "at": "2026-12-02T10:00:00Z"},
+        {"rid": "../x", "sec": 0, "card": a, "name": "bad"},  # a reply id that is not ours is ignored
+    ], doc)
+    monkeypatch.setattr(share, "SHARE_API", "https://w.example")
+    monkeypatch.setattr(share, "TRANSPORT", httpx.MockTransport(w))
+    share.create_link(db, doc, spec)
+    row = share.listing(db)[0]
+    assert (row["replies"], row["ref"]) == (True, f"list:{mine}")
+    got = share.replies(db, ID)
+    assert [g["name"] for g in got] == ["Rui", "Ana"]  # newest first
+    assert got[0]["section"] == "Wants" and got[1]["card_name"] == doc["sections"][0]["cards"][0]["name"]
+    assert [o["id"] for o in got[1]["offers"]] == [c] and got[1]["offers"][0]["name"] == doc["sections"][1]["cards"][0]["name"]
+    assert any(r.headers.get("x-delete-token") == "secret" for r in w.seen if r.url.path.endswith("/requests"))
+    share.remove_reply(db, ID, rid2)
+    assert w.seen[-1].method == "DELETE" and w.seen[-1].url.raw_path.decode() == f"/api/share/{ID}/requests/{rid2.replace(':', '%3A')}"
+    for bad in ("", "nonsense", "0:a:b", "0:../x:" + "a" * 16):
+        with pytest.raises(ValueError, match="not a reply"):
+            share.remove_reply(db, ID, bad)
+    with pytest.raises(KeyError):
+        share.replies(db, "ZzZzZzZzZzZz")
+    with pytest.raises(KeyError):
+        share.remove_reply(db, "ZzZzZzZzZzZz", rid1)
+
+
+def test_reply_errors_are_sentences_and_an_unreachable_service_is_reported(db, monkeypatch):
+    mine, _, _ = _two_lists(db)
+    spec = {"kind": "list", "list_id": mine, "replies": "offer"}
+    w = Replies([], share.build(db, spec))
+    monkeypatch.setattr(share, "SHARE_API", "https://w.example")
+    monkeypatch.setattr(share, "TRANSPORT", httpx.MockTransport(w))
+    share.create_link(db, share.build(db, spec), spec)
+    db.execute("UPDATE shares SET delete_token='wrong'")
+    with pytest.raises(ValueError, match="wrong delete token"):
+        share.replies(db, ID)
+    def boom(request):
+        raise httpx.ConnectError("down")
+    monkeypatch.setattr(share, "TRANSPORT", httpx.MockTransport(boom))
+    with pytest.raises(share.Unreachable):
+        share.replies(db, ID)
+    with pytest.raises(share.Unreachable, match="not removed"):
+        share.remove_reply(db, ID, f"0:abc:" + "a" * 16)
+
+
+def test_updating_a_link_keeps_its_replies_unless_they_are_turned_off(db, monkeypatch):
+    mine, wants, _ = _two_lists(db)
+    spec = {"kind": "list", "list_id": mine, "replies": "offer", "wants_list_id": wants}
+    w = Replies([], share.build(db, spec))
+    monkeypatch.setattr(share, "SHARE_API", "https://w.example")
+    monkeypatch.setattr(share, "TRANSPORT", httpx.MockTransport(w))
+    share.create_link(db, share.build(db, spec), spec)
+    sent = lambda: [json.loads(r.content) for r in w.seen if r.method == "PUT"][-1]
+    share.update_link(db, ID)
+    assert [s.get("ask") for s in sent()["sections"]] == ["want", "have"]
+    share.update_link(db, ID, {"replies": None})
+    assert [s.get("ask") for s in sent()["sections"]] == [None] and share.listing(db)[0]["replies"] is False
+
+
+def test_reply_routes(db, monkeypatch):
+    mine, wants, _ = _two_lists(db)
+    spec = {"kind": "list", "list_id": mine, "replies": "offer"}
+    w = Replies([{"rid": "0:abc:" + "a" * 16, "sec": 0, "card": "abc", "kind": "want", "name": "Ana", "contact": "x", "offers": [], "at": "2026-12-01T00:00:00Z"}], share.build(db, spec))
+    monkeypatch.setattr(share, "SHARE_API", "https://w.example")
+    monkeypatch.setattr(share, "TRANSPORT", httpx.MockTransport(w))
+    c = TestClient(create_app(db, token="t", allowed_hosts={"testserver"}))
+    c.get("/api/status?t=t")
+    assert c.post("/api/share", json=spec).status_code == 200
+    assert c.get("/api/shares").json()[0]["replies"] is True
+    assert c.get(f"/api/shares/{ID}/requests").json()[0]["name"] == "Ana"
+    assert c.delete(f"/api/shares/{ID}/requests/0:abc:{'a' * 16}").status_code == 200
+    assert c.delete(f"/api/shares/{ID}/requests/nonsense").status_code == 422
+    assert c.get("/api/shares/ZzZzZzZzZzZz/requests").status_code == 404
+
+
+def test_a_wants_list_that_was_deleted_or_an_empty_list_is_a_sentence_not_a_crash(db):
+    mine, wants, _ = _two_lists(db)
+    from scrybinder import lists
+    lists.delete(db, wants)
+    with pytest.raises(ValueError, match="no longer exists"):
+        share.build(db, {"kind": "list", "list_id": mine, "replies": "offer", "wants_list_id": wants})
+    empty = lists.create(db, "Empty")
+    with pytest.raises(ValueError, match="nothing to share"):
+        share.build(db, {"kind": "list", "list_id": empty, "replies": "offer"})
+
+
+def test_a_strange_answer_from_the_service_is_reported_not_a_crash(db, monkeypatch):
+    mine, _, _ = _two_lists(db)
+    spec = {"kind": "list", "list_id": mine, "replies": "offer"}
+    w = Replies([], share.build(db, spec))
+    monkeypatch.setattr(share, "SHARE_API", "https://w.example")
+    monkeypatch.setattr(share, "TRANSPORT", httpx.MockTransport(w))
+    share.create_link(db, share.build(db, spec), spec)
+    monkeypatch.setattr(share, "TRANSPORT", httpx.MockTransport(lambda r: httpx.Response(200, text="<html>oops</html>")))
+    with pytest.raises(share.Unreachable, match="unexpected"):
+        share.replies(db, ID)
+    monkeypatch.setattr(share, "TRANSPORT", httpx.MockTransport(lambda r: httpx.Response(200, json={"requests": "nope"})))
+    with pytest.raises(share.Unreachable, match="unexpected"):
+        share.replies(db, ID)

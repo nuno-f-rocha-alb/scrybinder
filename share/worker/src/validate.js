@@ -44,7 +44,9 @@ export function validate(doc) {
     });
     n += cards.length;
     if (n > MAX_LINES) throw new Error(`too many cards (the limit is ${MAX_LINES} lines)`);
-    return { name: text(s.name, "section") || "Cards", cards };
+    const sec = { name: text(s.name, "section") || "Cards", cards };
+    if (doc.kind === "list" && (s.ask === "want" || s.ask === "have")) sec.ask = s.ask;  // viewers may reply to these cards (see index.js)
+    return sec;
   });
   const out = { format: FORMAT, v: VERSION, kind: doc.kind, title: text(doc.title, "title") || doc.kind, created: text(doc.created, "created", 10), prices: !!doc.prices, sections };
   if (doc.note) out.note = text(doc.note, "note", 1000);

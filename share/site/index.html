@@ -52,6 +52,18 @@
     </div>
     <div id="sections"></div>
   </main>
+  <dialog id="reply" class="reply-dialog" aria-labelledby="reply-title">
+    <form id="reply-form" autocomplete="off">
+      <p id="reply-title" class="drop-title"></p>
+      <label>Your name <input id="reply-name" maxlength="40" required></label>
+      <label>How to reach you <input id="reply-contact" maxlength="80" required placeholder="Discord, WhatsApp, e-mail…"></label>
+      <fieldset id="reply-offers" hidden><legend>Cards you could give for it (optional)</legend><div id="reply-offer-list"></div></fieldset>
+      <p class="trap" aria-hidden="true"><label>Leave this empty <input id="reply-extra" tabindex="-1" autocomplete="off"></label></p>
+      <p class="hint">Only the person who shared this list can read your name and contact. They are kept for up to 30 days.</p>
+      <p id="reply-error" class="message error" role="alert" hidden></p>
+      <div class="reply-actions"><button id="reply-send" type="submit" class="primary">Send</button><button id="reply-cancel" type="button">Cancel</button></div>
+    </form>
+  </dialog>
   <footer class="wrap">Card data and images © Scryfall. Scrybinder is not affiliated with Wizards of the Coast. This page has no accounts, cookies or tracking.</footer>
   <script type="module" src="viewer.js"></script>
 </body>

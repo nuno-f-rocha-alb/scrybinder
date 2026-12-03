@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { apiImageUrl, available, groupLines, imageUrl, isTrade, sortLines, toText, totals, tradeSides, typeOf } from "../site/lib.js";
+import { apiImageUrl, askOf, available, groupLines, imageUrl, isTrade, replyCount, replyLabel, sortLines, takesReplies, toText, totals, tradeSides, typeOf, wantedLines } from "../site/lib.js";
 
 const doc = {
   sections: [
@@ -71,4 +71,24 @@ test("a trade is shown as its two sides, with what each is worth", () => {
   const s = tradeSides(trade);
   assert.deepEqual([s.out.count, s.out.value, s.in.count, s.in.value], [2, 3, 4, 0.25]);
   assert.deepEqual(tradeSides({ kind: "trade", sections: [trade.sections[1]] }).out, { cards: [], count: 0, value: 0 });  // a side with nothing is not in the document
+});
+
+test("groupLines keeps the section of each line, also when the lines are regrouped", () => {
+  const d = { sections: [{ name: "Cards", ask: "want", cards: [{ id: "a", name: "Sol Ring", ty: "Artifact", qty: 1 }] }, { name: "Wants", ask: "have", cards: [{ id: "a", name: "Sol Ring", ty: "Artifact", qty: 1 }, { id: "b", name: "Island", ty: "Land", qty: 1 }] }] };
+  assert.deepEqual(groupLines(d, "sections").map((g) => g.cards.map((c) => c._s)), [[0], [1, 1]]);
+  assert.deepEqual(groupLines(d, "type").map((g) => [g.name, g.cards.map((c) => c._s)]), [["Artifact", [0, 1]], ["Land", [1]]]);
+  assert.equal("_s" in d.sections[0].cards[0], false, "the document itself is not changed");
+});
+
+test("replies: what can be said, how many said it, and the wording", () => {
+  const d = { sections: [{ ask: "want", cards: [{ id: "a" }] }, { ask: "have", cards: [{ id: "w" }] }, { cards: [] }, { ask: "nope", cards: [] }], counts: { "0:a": 3, "1:w": 1 } };
+  assert.equal(askOf(d, { _s: 0, id: "a" }), "want");
+  assert.equal(askOf(d, { _s: 1, id: "w" }), "have");
+  assert.equal(askOf(d, { _s: 2, id: "x" }), undefined);
+  assert.equal(askOf(d, { _s: 3, id: "x" }), undefined);
+  assert.equal(askOf({ sections: [{ cards: [] }] }, { _s: 0 }), undefined);
+  assert.deepEqual([replyCount(d, { _s: 0, id: "a" }), replyCount(d, { _s: 1, id: "w" }), replyCount(d, { _s: 0, id: "zz" }), replyCount({ sections: [] }, { _s: 0, id: "a" })], [3, 1, 0, 0]);
+  assert.deepEqual([replyLabel("want", 1), replyLabel("want", 3), replyLabel("have", 1), replyLabel("have", 2)], ["1 person wants this", "3 people want this", "1 person has this", "2 people have this"]);
+  assert.deepEqual(wantedLines(d), [{ id: "w" }]);
+  assert.deepEqual([takesReplies(d), takesReplies({ sections: [{ cards: [] }] })], [true, false]);
 });
