@@ -62,6 +62,24 @@ def _card(row, have, image_id=None, **extra) -> dict:
             "type_line": row["type_line"], "owned": h["owned"], "free": max(h["owned"] - h["assigned"], 0), "elsewhere": h["decks"], "image_id": h["print"] or image_id, **extra}
 
 
+def _picked(db, data: dict) -> list:
+    """[(oracle_id, edhrec card, its list)] for every card on the commander's EDHREC page, each once, under the first list (by ORDER) that has it."""
+    picked, seen = [], set()
+    for tag in ORDER:
+        for lst in (l for l in data["lists"] if l["tag"] == tag):
+            ids = [c["id"] for c in lst["cards"] if c["id"]]
+            oracle = {}
+            for k in range(0, len(ids), 400):
+                mark = ",".join("?" * len(ids[k:k + 400]))
+                oracle.update(db.execute(f"SELECT id, oracle_id FROM cards WHERE id IN ({mark})", ids[k:k + 400]).fetchall())
+            for c in lst["cards"]:
+                o = oracle.get(c["id"])
+                if o and o not in seen:
+                    seen.add(o)
+                    picked.append((o, c, lst))
+    return picked
+
+
 def suggestions(db, deck_id: int, data_dir, use_edhrec: bool) -> dict:
     """{source, commander, cards[]} for a Commander deck. With EDHREC: its lists (inclusion %, synergy, lift) for the commander(s);
     otherwise the cards you own that fit the deck, most popular first (Scryfall's EDHREC rank). Cards already in the deck are left out."""
@@ -71,19 +89,7 @@ def suggestions(db, deck_id: int, data_dir, use_edhrec: bool) -> dict:
     cols = "o.oracle_id, o.name, o.mana_cost, o.cmc, o.type_line, o.colors, o.color_identity, o.legalities"
     if use_edhrec:
         data = edhrec.fetch(edhrec.slug([r["name"] for r in cmd]), data_dir)
-        picked, seen = [], set()
-        for tag in ORDER:
-            for lst in (l for l in data["lists"] if l["tag"] == tag):
-                ids = [c["id"] for c in lst["cards"] if c["id"]]
-                oracle = {}
-                for k in range(0, len(ids), 400):
-                    mark = ",".join("?" * len(ids[k:k + 400]))
-                    oracle.update(db.execute(f"SELECT id, oracle_id FROM cards WHERE id IN ({mark})", ids[k:k + 400]).fetchall())
-                for c in lst["cards"]:
-                    o = oracle.get(c["id"])
-                    if o and o not in seen:
-                        seen.add(o)
-                        picked.append((o, c, lst))
+        picked = _picked(db, data)
         rows = {}
         oids = [p[0] for p in picked]
         for k in range(0, len(oids), 400):
@@ -106,3 +112,41 @@ def suggestions(db, deck_id: int, data_dir, use_edhrec: bool) -> dict:
     best = {r["oracle_id"]: newest_print(db, r["oracle_id"]) for r in fit}
     return {"source": "collection", "stale": False, "commander": {"names": [r["name"] for r in cmd]},
             "cards": [_card(r, have, image_id=best.get(r["oracle_id"]), category="Your collection", category_key="collection", inclusion=None, synergy=None, lift=None) for r in fit]}
+
+
+def removals(db, deck_id: int, data_dir, use_edhrec: bool) -> dict:
+    """{source, commander, cards[]}: the main-board cards of a Commander deck that fit it least, worst first. A card outside the commander's
+    colours or not legal in Commander always comes first (`problem`); the rest go by how few of the commander's EDHREC decks play it (no EDHREC
+    page entry = 0%) or, without EDHREC, by Scryfall's EDHREC rank (least popular first). Basic lands are never listed."""
+    cmd = _commanders(db, deck_id)
+    identity = {c for r in cmd for c in json.loads(r["color_identity"] or "[]")}
+    stale, extra = False, {}
+    if use_edhrec:
+        data = edhrec.fetch(edhrec.slug([r["name"] for r in cmd]), data_dir)
+        stale = data["stale"]
+        extra = {o: c for o, c, _ in _picked(db, data)}
+    cards = []
+    for r in db.execute("SELECT d.id AS line, d.quantity, d.scryfall_id, o.oracle_id, o.name, o.mana_cost, o.cmc, o.type_line, o.colors, o.color_identity, o.legalities, o.edhrec_rank"
+                        " FROM deck_cards d JOIN oracle_cards o ON o.oracle_id = d.oracle_id WHERE d.deck_id=? AND d.board='main' ORDER BY d.id", (deck_id,)).fetchall():
+        if "Basic Land" in (r["type_line"] or ""):
+            continue
+        legal = json.loads(r["legalities"] or "{}").get("commander") in ("legal", "restricted")
+        off = not set(json.loads(r["color_identity"] or "[]")) <= identity
+        c = extra.get(r["oracle_id"])
+        inclusion = (c["num_decks"] / c["potential_decks"]) if c and c.get("potential_decks") else 0.0
+        if off:
+            reason = "Outside your commander's colours"
+        elif not legal:
+            reason = "Not legal in Commander"
+        elif use_edhrec:
+            reason = f"Played in {round(inclusion * 100)}% of this commander's decks" if c else "Not on EDHREC's list for this commander"
+        else:
+            reason = f"EDHREC rank {r['edhrec_rank']:,}" if r["edhrec_rank"] else "No EDHREC rank"
+        cards.append({"id": r["line"], "oracle_id": r["oracle_id"], "name": r["name"], "mana_cost": r["mana_cost"], "cmc": r["cmc"], "type_line": r["type_line"],
+                      "colors": json.loads(r["colors"] or "[]"), "quantity": r["quantity"], "image_id": r["scryfall_id"] or newest_print(db, r["oracle_id"]),
+                      "problem": off or not legal, "reason": reason, "inclusion": inclusion if use_edhrec else None, "synergy": c.get("synergy") if c else None,
+                      "_rank": r["edhrec_rank"] or 10**9})
+    cards.sort(key=lambda c: (not c["problem"], c["inclusion"] if use_edhrec else -c["_rank"], c["name"]))
+    for c in cards:
+        del c["_rank"]
+    return {"source": "edhrec" if use_edhrec else "collection", "stale": stale, "commander": {"names": [r["name"] for r in cmd]}, "cards": cards}

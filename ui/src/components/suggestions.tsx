@@ -5,6 +5,7 @@ import { CardImg, HoverZoom, openExternal } from "./ui";
 import { GridControls, sourceFor, useCardGrid } from "./cardgrid";
 import { Select } from "./select";
 import { ManaCost } from "./mana";
+import RemoveSuggestions from "./removesuggestions";
 
 type Sug = {
   oracle_id: string; name: string; mana_cost: string | null; cmc: number | null; colors: string[]; type_line: string | null; image_id: string | null; category: string; category_key: string;
@@ -22,7 +23,7 @@ const pct = (v: number | null) => (v == null ? null : `${Math.round(v * 100)}%`)
 
 /** Card suggestions for a Commander deck: from EDHREC when you have turned it on (one request per commander, kept for a day), else from your
  * own collection by popularity. Each card says how much of it you own and can be added to the deck. */
-export default function Suggestions({ deckId, onAdded, toast }: { deckId: number; onAdded: () => void; toast: (m: string, err?: boolean) => void }) {
+function AddSuggestions({ deckId, onAdded, toast }: { deckId: number; onAdded: () => void; toast: (m: string, err?: boolean) => void }) {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [res, setRes] = useState<Result | null>(null);
   const [err, setErr] = useState("");
@@ -133,6 +134,22 @@ export default function Suggestions({ deckId, onAdded, toast }: { deckId: number
         </section>
       ))}
       </div>
+    </div>
+  );
+}
+
+/** The Suggestions tab: cards to add, or cards to take out of the deck. */
+export default function Suggestions(p: { deckId: number; onAdded: () => void; toast: (m: string, err?: boolean) => void }) {
+  const [mode, setMode] = useState<"add" | "remove">("add");
+  return (
+    <div>
+      <div className="mb-4 flex gap-2" role="group" aria-label="Kind of suggestion">
+        {([["add", "Add cards"], ["remove", "Remove cards"]] as const).map(([k, l]) => (
+          <button key={k} aria-pressed={mode === k} onClick={() => setMode(k)}
+            className={`cursor-pointer rounded-lg border px-3 py-1.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-accent ${mode === k ? "border-accent bg-accent-soft text-ink" : "border-line text-mute hover:bg-raised"}`}>{l}</button>
+        ))}
+      </div>
+      {mode === "add" ? <AddSuggestions {...p} /> : <RemoveSuggestions deckId={p.deckId} onChanged={p.onAdded} toast={p.toast} />}
     </div>
   );
 }
