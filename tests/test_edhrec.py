@@ -139,3 +139,55 @@ def test_suggestions_carry_color_and_mana_value_for_sorting(db, tmp_path):
     collection.add(db, scryfall_id=c2, quantity=1)
     got = suggest.suggestions(db, d, tmp_path, False)["cards"][0]
     assert (got["colors"], got["cmc"]) == (["W", "U"], 3)
+
+
+def test_removals_list_what_fits_the_deck_least_first(db, tmp_path, monkeypatch):
+    (c1, o1), (c2, o2), (c3, o3), (c4, o4) = _three(db)
+    _fit(db, o1, o2, o3, o4)
+    db.execute("UPDATE oracle_cards SET color_identity='[\"R\"]' WHERE oracle_id=?", (o4,))  # outside a colourless commander
+    d = decks.create(db, "Cmd deck", "commander")
+    decks.add_card(db, d, o1, 1, board="commander")  # the commander and the Considering board are never listed
+    for o in (o2, o3, o4):
+        decks.add_card(db, d, o, 1)
+    decks.add_card(db, d, o2, 1, board="maybe")
+    monkeypatch.setattr(suggest.edhrec, "fetch", lambda slug, dd: {**edhrec._trim(_page({"creatures": [(c2, 60), (c3, 10)]})), "stale": False})
+    r = suggest.removals(db, d, tmp_path, True)
+    assert [c["oracle_id"] for c in r["cards"]] == [o4, o3, o2]  # the off-colour card, then the least played
+    off, low, high = r["cards"]
+    assert (off["problem"], off["reason"]) == (True, "Outside your commander's colours")
+    assert (low["inclusion"], low["reason"], high["inclusion"]) == (0.1, "Played in 10% of this commander's decks", 0.6)
+    db.execute("UPDATE oracle_cards SET legalities='{\"commander\":\"banned\"}' WHERE oracle_id=?", (o2,))
+    assert suggest.removals(db, d, tmp_path, True)["cards"][1]["reason"] == "Not legal in Commander"
+    monkeypatch.setattr(suggest.edhrec, "fetch", lambda slug, dd: {**edhrec._trim(_page({})), "stale": False})
+    assert {c["oracle_id"]: c["reason"] for c in suggest.removals(db, d, tmp_path, True)["cards"]}[o3] == "Not on EDHREC's list for this commander"
+
+
+def test_removals_without_edhrec_go_by_rank_and_skip_basic_lands(db, tmp_path):
+    (c1, o1), (c2, o2), (c3, o3), _ = _three(db)
+    _fit(db, o1, o2, o3)
+    db.execute("UPDATE oracle_cards SET edhrec_rank=10 WHERE oracle_id=?", (o2,))
+    db.execute("UPDATE oracle_cards SET edhrec_rank=9000 WHERE oracle_id=?", (o3,))
+    d = decks.create(db, "Cmd deck", "commander")
+    decks.add_card(db, d, o1, 1, board="commander")
+    decks.add_card(db, d, o2, 1)
+    decks.add_card(db, d, o3, 1)
+    r = suggest.removals(db, d, tmp_path, False)
+    assert r["source"] == "collection" and [c["oracle_id"] for c in r["cards"]] == [o3, o2] and r["cards"][0]["reason"] == "EDHREC rank 9,000"
+    db.execute("UPDATE oracle_cards SET type_line='Basic Land — Forest' WHERE oracle_id=?", (o3,))
+    assert [c["oracle_id"] for c in suggest.removals(db, d, tmp_path, False)["cards"]] == [o2]
+    with pytest.raises(ValueError, match="Commander decks"):
+        suggest.removals(db, decks.create(db, "Casual"), tmp_path, False)
+
+
+def test_removals_api(db):
+    c = TestClient(create_app(db, token="t", allowed_hosts={"testserver"}))
+    c.get("/api/status?t=t")
+    (c1, o1), (c2, o2), *_ = _three(db)
+    _fit(db, o1, o2)
+    d = decks.create(db, "Cmd deck", "commander")
+    decks.add_card(db, d, o1, 1, board="commander")
+    line = decks.add_card(db, d, o2, 1)
+    got = c.get(f"/api/decks/{d}/suggestions?source=collection&kind=remove").json()
+    assert [x["id"] for x in got["cards"]] == [line]
+    assert c.get(f"/api/decks/{d}/suggestions?kind=remove").status_code == 403  # EDHREC is still off
+    assert c.get(f"/api/decks/{d}/suggestions?source=collection&kind=x").status_code == 422

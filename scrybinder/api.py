@@ -911,12 +911,12 @@ def create_app(db=None, token: str | None = None, allowed_hosts: set[str] | None
         return {"enabled": _edhrec_on()}
 
     @app.get("/api/decks/{deck_id}/suggestions")
-    def decks_suggestions(deck_id: int, source: str = "edhrec"):
-        if source not in ("edhrec", "collection"):
-            raise HTTPException(422, "source: edhrec or collection")
+    def decks_suggestions(deck_id: int, source: str = "edhrec", kind: str = "add"):
+        if source not in ("edhrec", "collection") or kind not in ("add", "remove"):
+            raise HTTPException(422, "source: edhrec or collection; kind: add or remove")
         if source == "edhrec" and not _edhrec_on():
             raise HTTPException(403, "EDHREC suggestions are off: turn them on first")
-        return _wrap(suggest.suggestions, db, deck_id, dbmod.DATA_DIR, source == "edhrec")
+        return _wrap(suggest.removals if kind == "remove" else suggest.suggestions, db, deck_id, dbmod.DATA_DIR, source == "edhrec")
 
     @app.get("/api/decks/{deck_id}/cards/{card_id}/copies")
     def decks_copies(deck_id: int, card_id: int):

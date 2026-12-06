@@ -80,7 +80,8 @@ export default function AddCards({ deck, onAdd, setPreview, toast }: { deck: Dec
       </div>
 
       {more && (
-        <div className="mt-3 grid gap-3 border-t border-line pt-3 sm:grid-cols-2 lg:grid-cols-4">
+        // focusing or pressing Enter in a filter shows the hidden results again, as the search box does
+        <div onFocusCapture={() => setDismissed(false)} onKeyDown={(e) => { if (e.key === "Enter") setDismissed(false); }} className="mt-3 grid gap-3 border-t border-line pt-3 sm:grid-cols-2 lg:grid-cols-4">
           <label className="block text-xs text-mute"><span className="mb-1 block">Rules text</span><input className="field" value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. draw a card" /></label>
           <label className="block text-xs text-mute"><span className="mb-1 block">Type</span><input className="field" value={type} onChange={(e) => setType(e.target.value)} placeholder="e.g. legendary creature" /></label>
           <div className="text-xs text-mute"><span className="mb-1 block">Mana value</span>
