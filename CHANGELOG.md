@@ -4,6 +4,8 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.8.17] — 2026-12-07
+
 ### Added
 - Commander decks: *Suggestions → Remove cards* lists the cards of the deck that fit it least, worst first: cards outside your commander's colours or not legal in Commander, then the ones fewest decks of this commander play on EDHREC (or, without EDHREC, the least popular overall), each with the reason and a *Remove* button. Basic lands and the Considering board are left out.
 
