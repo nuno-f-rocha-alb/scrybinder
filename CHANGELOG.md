@@ -4,6 +4,9 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Fixed
+- The Decks page no longer shows a second scroll bar next to the page's own one.
+
 ## [0.8.17] — 2026-12-07
 
 ### Added
