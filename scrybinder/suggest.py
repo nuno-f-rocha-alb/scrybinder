@@ -99,6 +99,7 @@ def suggestions(db, deck_id: int, data_dir, use_edhrec: bool) -> dict:
         cards = [_card(rows[o], have, image_id=c["id"], category=lst["header"], category_key=lst["tag"],
                        inclusion=(c["num_decks"] / c["potential_decks"]) if c.get("potential_decks") else None, synergy=c.get("synergy"), lift=c.get("lift"))
                  for o, c, lst in picked if o in rows and _fits(rows[o], identity, in_deck)]
+        decks.mark_brackets(db, deck_id, cards)
         return {"source": "edhrec", "stale": data["stale"], "fetched": data["fetched"], "slug": data["slug"],
                 "commander": {"names": [r["name"] for r in cmd], **data["card"]}, "cards": cards}
     ids = [r[0] for r in db.execute("SELECT DISTINCT k.oracle_id FROM collection c JOIN cards k ON k.id = c.scryfall_id WHERE c.proxy = 0 AND k.oracle_id IS NOT NULL")]
@@ -110,8 +111,8 @@ def suggestions(db, deck_id: int, data_dir, use_edhrec: bool) -> dict:
     fit = [r for r in owned if _fits(r, identity, in_deck)][:COLLECTION_LIMIT]
     have = _have(db, [r["oracle_id"] for r in fit])
     best = {r["oracle_id"]: newest_print(db, r["oracle_id"]) for r in fit}
-    return {"source": "collection", "stale": False, "commander": {"names": [r["name"] for r in cmd]},
-            "cards": [_card(r, have, image_id=best.get(r["oracle_id"]), category="Your collection", category_key="collection", inclusion=None, synergy=None, lift=None) for r in fit]}
+    cards = [_card(r, have, image_id=best.get(r["oracle_id"]), category="Your collection", category_key="collection", inclusion=None, synergy=None, lift=None) for r in fit]
+    return {"source": "collection", "stale": False, "commander": {"names": [r["name"] for r in cmd]}, "cards": decks.mark_brackets(db, deck_id, cards)}
 
 
 def removals(db, deck_id: int, data_dir, use_edhrec: bool) -> dict:
@@ -149,4 +150,5 @@ def removals(db, deck_id: int, data_dir, use_edhrec: bool) -> dict:
     cards.sort(key=lambda c: (not c["problem"], c["inclusion"] if use_edhrec else -c["_rank"], c["name"]))
     for c in cards:
         del c["_rank"]
+    decks.mark_brackets(db, deck_id, cards, previews=False)  # a card already in the deck: only what it is
     return {"source": "edhrec" if use_edhrec else "collection", "stale": stale, "commander": {"names": [r["name"] for r in cmd]}, "cards": cards}

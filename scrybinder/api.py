@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 
 import time
 
-from . import __version__, cardmarket, carddetails, collection, db as dbmod, decks, decktext, deckurl, formats, gpu as gpumod, lists, matchup, oracle, pauper, playmats, scryfall, share, suggest, trades, updater as updmod
+from . import __version__, cardmarket, carddetails, collection, db as dbmod, decks, decktext, deckurl, formats, gpu as gpumod, lists, matchup, oracle, pauper, playmats, scryfall, share, spellbook, suggest, trades, updater as updmod
 from .scan.session import MAX_SIDE, MAX_SIDE_PAGE, Scanner, decode
 
 UI_DIST = Path(__file__).resolve().parent.parent / "ui" / "dist"
@@ -411,9 +411,9 @@ def create_app(db=None, token: str | None = None, allowed_hosts: set[str] | None
 
     @app.post("/api/open-url")
     def open_url(body: dict = Body(...)):
-        """Open a link in the system browser (the app window must not navigate away). Scryfall, Cardmarket, EDHREC and the Pauper metagame sites (their credit links) only."""
+        """Open a link in the system browser (the app window must not navigate away). Scryfall, Cardmarket, EDHREC, Commander Spellbook and the Pauper metagame sites (their credit links) only."""
         u = urlparse(str(body.get("url", "")))
-        if u.scheme != "https" or u.hostname not in ("scryfall.com", "www.cardmarket.com", "edhrec.com", "www.mtggoldfish.com", "www.mtgtop8.com") + _viewer_hosts():
+        if u.scheme != "https" or u.hostname not in ("scryfall.com", "www.cardmarket.com", "edhrec.com", "commanderspellbook.com", "www.mtggoldfish.com", "www.mtgtop8.com") + _viewer_hosts():
             raise HTTPException(422, "link not allowed")
         webbrowser.open(u.geturl())
         return {"ok": True}
@@ -748,6 +748,45 @@ def create_app(db=None, token: str | None = None, allowed_hosts: set[str] | None
     @app.get("/api/decks/{deck_id}/legality")
     def decks_legality(deck_id: int, reference: str | None = None):
         return _wrap(decks.legality, db, deck_id, reference)
+
+    def _spellbook_on() -> bool:
+        r = db.execute("SELECT value FROM meta WHERE key='spellbook_enabled'").fetchone()
+        return bool(r and r[0] == "1")
+
+    @app.get("/api/spellbook")
+    def spellbook_status():
+        return {"enabled": _spellbook_on()}
+
+    @app.post("/api/spellbook")
+    def spellbook_settings(body: dict = Body(...)):
+        with db:
+            db.execute("INSERT OR REPLACE INTO meta VALUES ('spellbook_enabled', ?)", ("1" if body.get("enabled") else "0",))
+        return {"enabled": _spellbook_on()}
+
+    def _bracket(deck_id: int, check: bool = False) -> dict:
+        """The deck's bracket. Two-card combos come from Commander Spellbook's saved answer for this exact card list; the network is only
+        asked when `check` (the user pressed the button) and the setting is on."""
+        res = _wrap(decks.bracket, db, deck_id)
+        on = _spellbook_on()
+        if check and not on:
+            raise HTTPException(403, "Commander Spellbook is off: turn it on first")
+        if not res["applies"]:
+            return res
+        res["spellbook"] = {"enabled": on, "fetched": None, "stale": False}
+        if on:
+            req = spellbook.body(decks.bracket_cards(db, deck_id))
+            saved = _wrap(spellbook.fetch, req, dbmod.DATA_DIR) if check else spellbook.cached(req, dbmod.DATA_DIR)
+            if saved:
+                res = {**_wrap(decks.bracket, db, deck_id, saved["combos"]), "spellbook": {"enabled": True, "fetched": saved["fetched"], "stale": saved.get("stale", False)}}
+        return res
+
+    @app.get("/api/decks/{deck_id}/bracket")
+    def decks_bracket(deck_id: int):
+        return _bracket(deck_id)
+
+    @app.post("/api/decks/{deck_id}/bracket/combos")
+    def decks_bracket_combos(deck_id: int):
+        return _bracket(deck_id, check=True)
 
     @app.get("/api/decks/{deck_id}/stats")
     def decks_stats(deck_id: int):

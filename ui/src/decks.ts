@@ -11,9 +11,35 @@ export type DeckCard = {
   cmc: number; type_line: string | null; colors: string[]; color_identity: string[]; owned: number; assigned: number; price: number | null;
   image_id: string | null; cardmarket_id: number | null; owned_prints: OwnedPrint[]; produced_mana?: string[]; power?: string | null; toughness?: string | null; set_code: string | null; set_name: string | null; collector_number: string | null; finish: "nonfoil" | "foil" | "etched" | null; tags: string[]; status: CardStatus; missing: number; available: number;
   elsewhere: { deck_id: number; name: string; quantity: number }[]; assignments: { collection_id: number; quantity: number }[];
+  game_changer?: boolean; bracket_flags?: BracketFlag[];
 };
+/** What a card is for Commander brackets (the server decides). */
+export type BracketFlag = "game_changer" | "fast_mana" | "extra_turns" | "land_denial";
+/** What adding one copy of a card would do to the deck's bracket (search results and suggestions). */
+export type RowBracket = { flags: BracketFlag[]; after?: number; raises?: boolean; breaks_target?: boolean };
+export type BracketReason = { rule: string; message: string; cards: (string | string[])[] };
+export type BracketInfo = {
+  applies: true; bracket: 2 | 3 | 4 | 5; label: string; target: number | null; at_least: boolean; combos_checked: boolean;
+  counts: Record<"game_changers" | "fast_mana" | "extra_turns" | "land_denial" | "combos", number | null>;
+  cards: Record<"game_changers" | "fast_mana" | "extra_turns" | "land_denial", string[]> & { combos: string[][] };
+  reasons: (BracketReason & { bracket: number })[]; over_target: BracketReason[];
+  limits: Record<string, Record<"game_changers" | "fast_mana" | "extra_turns" | "land_denial", number | null> & { combos: boolean }>;
+  spellbook: { enabled: boolean; fetched: number | null; stale: boolean };
+};
+export type Bracket = { applies: false } | BracketInfo;
+export const BRACKET_NAMES: Record<number, string> = { 1: "Exhibition", 2: "Battlecruiser", 3: "Clash", 4: "High-Power", 5: "Unlimited" };
+export const FLAG_LABEL: Record<BracketFlag, string> = { game_changer: "Game Changer", fast_mana: "Fast mana", extra_turns: "Extra turn", land_denial: "Land denial" };
+
+/** A sentence when the last change raised the deck's bracket or added to what its target limits; null when nothing worse happened. */
+export function bracketWarning(prev: Bracket | null, next: Bracket | null): string | null {
+  if (!prev?.applies || !next?.applies) return null;
+  if (next.bracket > prev.bracket) return `Bracket ${prev.label} → ${next.label}: ${next.reasons.map((r) => r.message).join("; ")}`;
+  const n = (b: BracketInfo) => b.over_target.reduce((t, r) => t + r.cards.length, 0);  // cards that break the target
+  if (next.target !== null && next.target === prev.target && n(next) > n(prev)) return `Over your bracket ${next.target} target: ${next.over_target.map((r) => r.message).join("; ")}`;
+  return null;
+}
 export type DeckSummary = { cards: number; assigned: number; available: number; missing: number; proxies: number; cost_to_complete: number };
-export type DeckInfo = { id: number; name: string; format: Format; description: string; folder_id: number | null; summary: DeckSummary; cover?: string | null };
+export type DeckInfo = { id: number; name: string; format: Format; description: string; folder_id: number | null; summary: DeckSummary; cover?: string | null; bracket_target?: number | null; bracket?: { bracket: number; label: string } };
 export type Folder = { id: number; name: string; decks: number };
 export type Deck = DeckInfo & { cards: DeckCard[] };
 export type Problem = { severity: "error" | "warning"; card: string | null; rule: string; message: string };
@@ -54,7 +80,7 @@ export function atLeast(N: number, K: number, n: number, k: number): number {
 }
 export type OracleRow = {
   oracle_id: string; name: string; mana_cost: string; cmc: number; type_line: string | null; color_identity: string[]; oracle_text: string | null;
-  id: string | null; price: number | null; owned: number; in_deck: number;
+  id: string | null; price: number | null; owned: number; in_deck: number; bracket?: RowBracket;
 };
 /** What the preview panel shows: a deck card or a search result. */
 export type Preview = { image_id: string | null; finish?: string | null; edition?: string | null; name: string; type_line: string | null; mana_cost: string; price: number | null; owned?: number; status?: CardStatus; tags?: string[] };

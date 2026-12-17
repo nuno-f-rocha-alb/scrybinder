@@ -4,8 +4,10 @@ import { api } from "../api";
 import { CardImg, HoverZoom } from "./ui";
 import { GridControls, sourceFor, useCardGrid } from "./cardgrid";
 import { ManaCost } from "./mana";
+import { BracketMarks } from "./bracket";
+import type { RowBracket } from "../decks";
 
-type Line = { id: number; oracle_id: string; name: string; mana_cost: string | null; quantity: number; image_id: string | null; problem: boolean; reason: string };
+type Line = { id: number; oracle_id: string; name: string; mana_cost: string | null; quantity: number; image_id: string | null; problem: boolean; reason: string; bracket?: RowBracket };
 type Result = { source: "edhrec" | "collection"; stale: boolean; commander: { names: string[] }; cards: Line[] };
 
 /** The cards of a Commander deck that fit it least, worst first: outside the commander's colours or not legal, then the ones the commander's
@@ -60,6 +62,7 @@ export default function RemoveSuggestions({ deckId, onChanged, toast }: { deckId
               <div className={`flex items-start gap-1 text-xs ${c.problem ? "text-danger" : "text-mute"}`}>
                 {c.problem && <IconAlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />}<span>{c.reason}</span>
               </div>
+              <BracketMarks flags={c.bracket?.flags} />
               <button className="btn-ghost mt-2 !py-1" onClick={() => remove(c)} aria-label={`Remove ${c.name} from the deck`}><IconTrash className="size-4" />Remove</button>
             </div>
           ))}

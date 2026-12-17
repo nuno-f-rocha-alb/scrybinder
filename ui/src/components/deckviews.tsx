@@ -6,9 +6,10 @@ import { BOARDS, BOARD_LABEL, DeckCard, Group, Preview, View, shownPrints, toPre
 import { CardImg, EditionTag, FinishTag } from "./ui";
 import { ManaCost, STATUS_RING, StatusBadge, StatusDot } from "./mana";
 import { sourceFor } from "./cardgrid";
+import { BracketMarks } from "./bracket";
 
 export type Ctx = { deckId: number; act: (p: Promise<unknown>) => void; setPreview: (p: Preview) => void; onZoom: (c: DeckCard) => void; onAssign: (c: DeckCard) => void;
-  onMenu: (c: DeckCard, e: React.MouseEvent) => void; hover: (c: DeckCard | null) => void; selecting?: boolean; selected?: Set<number> };
+  onMenu: (c: DeckCard, e: React.MouseEvent) => void; hover: (c: DeckCard | null) => void; selecting?: boolean; selected?: Set<number>; marks?: boolean };  // marks: show what a card is for Commander brackets
 export type Layout = { tile: number; tilePx: number; style: React.CSSProperties; setGridEl: (el: HTMLDivElement | null) => void };
 
 /** What every card element shares: the preview, the card under the pointer or focus (for the Alt+number shortcuts) and the right-click menu. */
@@ -81,6 +82,7 @@ function ListRow({ c, ctx }: { c: DeckCard; ctx: Ctx }) {
       <div className="flex min-w-0 items-center gap-2 text-sm">
         <SelMark ctx={ctx} c={c} />
         <span className="truncate">{c.name}</span>
+        {ctx.marks && <BracketMarks flags={c.bracket_flags} />}
         <PrintTags c={c} />
         {c.missing > 0 && <span className="shrink-0 text-xs text-danger">{c.missing} missing</span>}
         <span className="hidden items-center gap-2 sm:flex"><Tags c={c} /></span>
@@ -105,6 +107,7 @@ function CompactRow({ c, ctx }: { c: DeckCard; ctx: Ctx }) {
       <SelMark ctx={ctx} c={c} />
       <span className="w-5 shrink-0 text-right tabular-nums text-mute">{c.quantity}</span>
       <span className="min-w-0 flex-1 truncate">{c.name}</span>
+      {ctx.marks && <BracketMarks flags={c.bracket_flags} compact />}
       <PrintTags c={c} />
       <span className="hidden shrink-0 items-center gap-0.5 group-hover:flex group-focus-within:flex" onClick={(e) => e.stopPropagation()}>
         <button className={STEP} aria-label={`One less ${c.name}`} onClick={o.less}><IconMinus className="size-3" /></button>
@@ -130,6 +133,7 @@ function Tile({ c, ctx, layout, crop }: { c: DeckCard; ctx: Ctx; layout: Layout;
         {shownPrints(c).slice(0, 2).map((p, i) => <span key={i} className="flex items-center gap-1"><span className="rounded-md bg-bg/90 px-1.5 py-0.5 text-[10.5px] uppercase tabular-nums">{p.set_code} #{p.collector_number}</span><FinishTag finish={p.finish} /></span>)}
       </span>
       <span className="absolute bottom-1.5 right-1.5"><AssignBtn c={c} ctx={ctx}><StatusDot status={c.status} title={elsewhereHint(c)} /></AssignBtn></span>
+      {ctx.marks && !!c.bracket_flags?.length && <span className="absolute right-1.5 top-1.5 rounded-md bg-bg/90 px-1 py-0.5"><BracketMarks flags={c.bracket_flags} compact /></span>}
       <span className="absolute inset-x-0 pointer-events-none top-1/2 flex -translate-y-1/2 justify-center gap-1 opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
         onClick={(e) => e.stopPropagation()}>
         <button className="pointer-events-auto flex size-7 items-center justify-center rounded-md bg-bg/90 text-ink hover:bg-accent" aria-label={c.quantity === 1 ? `Remove ${c.name}` : `One less ${c.name}`} onClick={o.less}>
@@ -156,7 +160,7 @@ function Strip({ c, ctx, layout, last, copy }: { c: DeckCard; ctx: Ctx; layout: 
         {copy === undefined && c.quantity > 1 && <span className="rounded bg-bg/90 px-1 text-[11px] font-semibold tabular-nums">×{c.quantity}</span>}
         <FinishTag finish={shownPrints(c)[0]?.finish} />
       </span>
-      <span className="absolute right-1 top-0.5"><AssignBtn c={c} ctx={ctx}><StatusDot status={c.status} title={elsewhereHint(c)} /></AssignBtn></span>
+      <span className="absolute right-1 top-0.5 flex items-center gap-1">{ctx.marks && <BracketMarks flags={c.bracket_flags} compact className="rounded bg-bg/90 px-0.5" />}<AssignBtn c={c} ctx={ctx}><StatusDot status={c.status} title={elsewhereHint(c)} /></AssignBtn></span>
       <span className="absolute inset-x-0 bottom-0 hidden justify-center gap-1 bg-gradient-to-t from-black/80 to-transparent px-2 pb-1.5 pt-6 group-hover:flex group-focus-within:flex" onClick={(e) => e.stopPropagation()}>
         <button className="flex size-7 items-center justify-center rounded-md bg-bg/90 hover:bg-accent" aria-label={`One less ${c.name}`} onClick={o.less}><IconMinus className="size-4" /></button>
         <button className="flex size-7 items-center justify-center rounded-md bg-bg/90 hover:bg-accent" aria-label={`One more ${c.name}`} onClick={o.more}><IconPlus className="size-4" /></button>

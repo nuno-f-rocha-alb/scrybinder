@@ -7,6 +7,7 @@ import { ManaCost } from "./mana";
 import { nameAndLinks, useContextMenu } from "./contextmenu";
 import CardDetails from "./carddetails";
 import AddToList from "./addtolist";
+import { BracketAdd } from "./bracket";
 
 const COLORS = ["W", "U", "B", "R", "G", "C"];
 const NAME: Record<string, string> = { W: "White", U: "Blue", B: "Black", R: "Red", G: "Green", C: "Colourless" };
@@ -118,7 +119,7 @@ export default function AddCards({ deck, onAdd, setPreview, toast }: { deck: Dec
                 ...(r.id ? [{ label: "View details", onSelect: () => setDetails(r.id) }, { label: "Add to a list…", onSelect: () => setListFor(r) }] : []),
                 "sep" as const, ...nameAndLinks(r.name, r.id, null, toast)])} className="flex items-center gap-3 px-1 py-1.5 hover:bg-raised">
                 <button className="btn-ghost !px-2 !py-1" onClick={() => add(r)} aria-label={`Add ${r.name}`}><IconPlus className="size-4" /></button>
-                <span className="min-w-0 flex-1 truncate text-sm">{r.name}</span>
+                <span className="min-w-0 flex-1"><span className="block truncate text-sm">{r.name}</span><BracketAdd b={r.bracket} /></span>
                 <ManaCost cost={r.mana_cost} />
                 <span className="hidden w-48 truncate text-xs text-mute md:block">{r.type_line}</span>
                 <span className="w-24 text-right text-xs text-mute tabular-nums">{r.in_deck ? `${r.in_deck} in deck · ` : ""}{r.owned} owned</span>

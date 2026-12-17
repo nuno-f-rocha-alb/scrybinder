@@ -2,7 +2,7 @@
 import json
 import re
 
-from . import cardmarket
+from . import cardmarket, decks
 
 SORTS = {"name": "o.name", "cmc": "o.cmc, o.name", "popularity": "o.edhrec_rank IS NULL, o.edhrec_rank, o.name"}
 LIMIT_MAX = 100
@@ -92,4 +92,6 @@ def search(db, q: str = "", text: str = "", colors: str = "", type: str = "", cm
         r["in_deck"] = (db.execute("SELECT COALESCE(SUM(quantity), 0) FROM deck_cards WHERE deck_id=? AND oracle_id=?"
                                    " AND board != 'maybe'", (deck, oid)).fetchone()[0] if deck is not None else 0)
         rows.append(r)
+    if deck is not None:
+        decks.mark_brackets(db, deck, rows)
     return {"total": total, "rows": rows}

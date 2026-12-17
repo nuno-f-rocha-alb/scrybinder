@@ -3,7 +3,7 @@ import { Select } from "../components/select";
 import { createPortal } from "react-dom";
 import { IconAlertTriangle, IconArrowLeft, IconBox, IconCheck, IconChecklist, IconCopy, IconDownload, IconEdit, IconListDetails, IconPlus, IconShare, IconStack2, IconTrash, IconUpload, IconX } from "@tabler/icons-react";
 import { api, eur, qs } from "../api";
-import { BOARDS, BOARD_LABEL, Board, CardFilter, Deck as DeckT, DeckCard as DeckCardT, DeckStats, editionOf, FORMATS, Format, GROUPS, GroupBy, Legality, OracleRow, Preview, SORTS, SortBy, VIEWS, View, groupCards, matchesFilter, resultPreview, toPreview } from "../decks";
+import { BOARDS, BOARD_LABEL, Board, Bracket, CardFilter, Deck as DeckT, bracketWarning, DeckCard as DeckCardT, DeckStats, editionOf, FORMATS, Format, GROUPS, GroupBy, Legality, OracleRow, Preview, SORTS, SortBy, VIEWS, View, groupCards, matchesFilter, resultPreview, toPreview } from "../decks";
 import { CardImg, FinishTag, Modal, cardmarketUrl, openExternal, scryfallUrl, useToast } from "../components/ui";
 import { MenuItem, useContextMenu } from "../components/contextmenu";
 import PrintingDialog from "../components/printings";
@@ -13,6 +13,7 @@ import { ManaCost, StatusBadge } from "../components/mana";
 import { GridControls, useCardGrid } from "../components/cardgrid";
 import { DeckView, useZoom } from "../components/deckviews";
 import { LegalityPanel, StatsPanel } from "../components/deckstats";
+import { BracketBadge, BracketPanel } from "../components/bracket";
 import AssignDialog from "../components/assign";
 import Playtest from "../components/playtest";
 import DeckVisual from "../components/deckvisual";
@@ -68,6 +69,9 @@ export default function Deck({ id, onBack, focusOracle, onOpenDeck }: { id: numb
   const [deck, setDeck] = useState<DeckT | null>(null);
   const [legality, setLegality] = useState<Legality | null>(null);
   const [stats, setStats] = useState<DeckStats | null>(null);
+  const [bracket, setBracket] = useState<Bracket | null>(null);
+  const [showBrackets, setShowBrackets] = useState(false);
+  const lastBracket = useRef<Bracket | null>(null);  // what the deck was before the last change, to warn when a change raised its bracket
   const [preview, setPreview] = useState<Preview | null>(null);
   const [name, setName] = useState("");
   const [err, setErr] = useState("");
@@ -108,9 +112,14 @@ export default function Deck({ id, onBack, focusOracle, onOpenDeck }: { id: numb
   const quickRef = useRef<(id: number, n: number) => void>(() => {});
   const [imported, setImported] = useState<ImportReport | null>(null);
 
-  const reload = useCallback(() => Promise.all([api<DeckT>(`/decks/${id}`), api<Legality>(`/decks/${id}/legality`), api<DeckStats>(`/decks/${id}/stats`)])
-    .then(([d, l, s]) => { setDeck(d); setName(d.name); setLegality(l); setStats(s); setErr(""); }).catch((e) => setErr(e.message)), [id]);
-  useEffect(() => { reload(); }, [reload]);
+  const reload = useCallback(() => Promise.all([api<DeckT>(`/decks/${id}`), api<Legality>(`/decks/${id}/legality`), api<DeckStats>(`/decks/${id}/stats`), api<Bracket>(`/decks/${id}/bracket`)])
+    .then(([d, l, s, b]) => {
+      setDeck(d); setName(d.name); setLegality(l); setStats(s); setBracket(b); setErr("");
+      const w = bracketWarning(lastBracket.current, b);  // a change (search, suggestions, bulk edit, import) raised the bracket or went over the target
+      lastBracket.current = b;
+      if (w) toast(w, "warn");
+    }).catch((e) => setErr(e.message)), [id]);
+  useEffect(() => { lastBracket.current = null; reload(); }, [reload]);
   const act = (p: Promise<unknown>) => { p.then(reload).catch((e) => toast(e.message, true)); };
   const patchCard = (c: DeckCardT, body: object) => act(api(`/decks/${id}/cards/${c.id}`, { method: "PATCH", body: JSON.stringify(body) }));
   quickRef.current = (cardId, n) => {  // Alt+1 one more, Alt+2 one less (the last removes it), Alt+3 sideboard, Alt+4 maybeboard
@@ -195,7 +204,7 @@ export default function Deck({ id, onBack, focusOracle, onOpenDeck }: { id: numb
   const consideringGroups = groupCards(cards.filter((c) => c.board === "maybe"), group, sort, "maybe");
   const consideringCount = consideringGroups.reduce((n, g) => n + g.count, 0);
   const allFolded = deckGroups.length > 0 && deckGroups.every((g) => folded.has(g.key));
-  const ctx = { deckId: id, act, setPreview, onZoom, selecting, selected, onAssign: (c: DeckCardT) => setAssignId(c.id), hover: (c: DeckCardT | null) => { hovered.current = c?.id ?? null; }, onMenu: (c: DeckCardT, e: React.MouseEvent) => menu.open(e, cardMenu(c)) };
+  const ctx = { deckId: id, act, setPreview, onZoom, selecting, selected, marks: deck.format === "commander", onAssign: (c: DeckCardT) => setAssignId(c.id), hover: (c: DeckCardT | null) => { hovered.current = c?.id ?? null; }, onMenu: (c: DeckCardT, e: React.MouseEvent) => menu.open(e, cardMenu(c)) };
   const pick = (f: CardFilter) => {  // a click on a chart: show those cards, or clear the filter when it is already the one
     if (filter?.kind === f.kind && filter.value === f.value) setFilter(null);
     else { setFilter(f); setTab("cards"); }
@@ -212,6 +221,7 @@ export default function Deck({ id, onBack, focusOracle, onOpenDeck }: { id: numb
           <Select className="field w-auto" aria-label="Format" value={deck.format} onChange={(e) => patchDeck({ format: e.target.value as Format })}>
             {FORMATS.map((f) => <option key={f} value={f}>{cap(f)}</option>)}
           </Select>
+          {bracket?.applies && <BracketBadge info={bracket} onClick={() => setShowBrackets((v) => !v)} />}
         </div>
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <button className="btn-ghost" title="Reserve the free copies of your collection for the cards that still need them"
@@ -255,6 +265,9 @@ export default function Deck({ id, onBack, focusOracle, onOpenDeck }: { id: numb
         </div>
 
         {showProblems && legality && <LegalityPanel legality={legality} format={deck.format} onClose={() => setShowProblems(false)}
+          onCard={(n) => { const c = deck.cards.find((x) => x.name === n); if (c) setPreview(toPreview(c)); }} />}
+
+        {showBrackets && bracket?.applies && <BracketPanel deckId={id} info={bracket} onChanged={reload} toast={toast} onClose={() => setShowBrackets(false)}
           onCard={(n) => { const c = deck.cards.find((x) => x.name === n); if (c) setPreview(toPreview(c)); }} />}
 
         {tab === "visual" && <DeckVisual deck={deck} onOpen={zoomTo} onHover={(c) => setPreview(toPreview(c))} toast={toast} />}

@@ -6,10 +6,12 @@ import { GridControls, sourceFor, useCardGrid } from "./cardgrid";
 import { Select } from "./select";
 import { ManaCost } from "./mana";
 import RemoveSuggestions from "./removesuggestions";
+import { BracketAdd } from "./bracket";
+import type { RowBracket } from "../decks";
 
 type Sug = {
   oracle_id: string; name: string; mana_cost: string | null; cmc: number | null; colors: string[]; type_line: string | null; image_id: string | null; category: string; category_key: string;
-  inclusion: number | null; synergy: number | null; lift: number | null; owned: number; free: number; elsewhere: string[];
+  inclusion: number | null; synergy: number | null; lift: number | null; owned: number; free: number; elsewhere: string[]; bracket?: RowBracket;
 };
 type Result = { source: "edhrec" | "collection"; stale: boolean; fetched?: number; slug?: string; commander: { names: string[]; num_decks?: number; salt?: number; rank?: number }; cards: Sug[] };
 
@@ -127,6 +129,7 @@ function AddSuggestions({ deckId, onAdded, toast }: { deckId: number; onAdded: (
                   {c.synergy != null && <span className="ml-2 text-mute" title="How much more this commander's decks play it than others">synergy {c.synergy > 0 ? "+" : ""}{Math.round(c.synergy * 100)}%</span>}
                 </div>
                 {c.elsewhere.length > 0 && <div className="truncate text-xs text-mute" title={`Assigned to: ${c.elsewhere.join(", ")}`}>In {c.elsewhere.join(", ")}</div>}
+                <BracketAdd b={c.bracket} />
                 <button className="btn-ghost mt-2 !py-1" onClick={() => add(c)} aria-label={`Add ${c.name} to the deck`}><IconPlus className="size-4" />Add</button>
               </div>
             ))}
