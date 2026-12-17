@@ -16,7 +16,7 @@ photo / frame
 
 ## 1. Finding the card
 
-`find_card` thresholds the frame with several methods and keeps the largest contour that looks like a card: roughly 63:88 proportions, corners near 90°, a tight fit to its bounding quadrilateral, and fully inside the frame (shapes that touch the frame edge are shadows or background). A second pass accepts incomplete contours — foil glare can break a mask — only if nothing passed the strict test. A perspective warp produces a normalised 630×880 image. A *stability* detector fires the capture when the quadrilateral stays still for 0.4 s and re-arms when the card leaves.
+`find_card` thresholds the frame with several methods and keeps the largest contour that looks like a card: roughly 63:88 proportions, corners near 90°, a tight fit to its bounding quadrilateral, and fully inside the frame (shapes that touch the frame edge are shadows or background). A second pass accepts incomplete contours — foil glare can break a mask — only if nothing passed the strict test. A perspective warp produces a normalised 630×880 image. A *stability* detector fires the capture when the quadrilateral stays still for 0.3 s and re-arms when the card leaves.
 
 ## 2. OCR
 

@@ -12,7 +12,7 @@ Thanks for your interest! Bug reports, misidentified-card reports, documentation
 ```bash
 uv sync --extra vision                 # CPU PyTorch; use --extra vision-cuda for an NVIDIA GPU, no extra for OCR only
 cd ui && npm ci && npm run build && cd ..
-uv run pytest                          # ~70 tests, ~40 s; tests that need Tesseract are skipped without it
+uv run pytest                          # ~450 tests, a few minutes; tests that need Tesseract are skipped without it
 uv run scrybinder --browser            # run in a browser tab; add --serve to just print the URL
 cd ui && npm run dev                   # optional: Vite dev server for UI work (proxy the API with --serve)
 ```
@@ -31,8 +31,8 @@ You need Python 3.12, [uv](https://docs.astral.sh/uv/), Node.js 20+ and [Tessera
 
 * Test photos for hard cases (old frames, foils, other languages) — as issues, not in the repository.
 * A UI translation layer; the UI is currently English only.
-* Linux and macOS testing of the experimental builds, and camera backends.
-* Better handling of Room / split cards and strong foil glare (see *Accuracy and limitations* in the README).
+* Testing the Linux build (it is built in CI and not tested by hand) and running from source on macOS, and camera backends.
+* Better handling of Room / split cards and strong foil glare (see *Accuracy and limitations* in the [user guide](docs/USER-GUIDE.md#accuracy-and-limitations)).
 
 ## Conduct
 
