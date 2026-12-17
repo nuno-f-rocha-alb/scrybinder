@@ -4,6 +4,9 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Changed
+- Documentation: the README is now a short front page (what Scrybinder does, its status and limits, how to install it, and every network connection), and the manual moved to [docs/USER-GUIDE.md](docs/USER-GUIDE.md), with the Scan modes, spare cards, sets, backups, snapshots and the other features it was missing. `SECURITY.md`, `docs/DATA.md`, `docs/BUILDING.md`, `CONTRIBUTING.md`, `NOTICE.md` and `ACCESSIBILITY.md` were brought up to date, and the screenshots were retaken.
+
 ## [0.9.0] — 2026-12-17
 
 ### Added

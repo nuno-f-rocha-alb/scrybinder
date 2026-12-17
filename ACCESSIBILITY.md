@@ -4,7 +4,7 @@ Scrybinder is a desktop app for managing a Magic: The Gathering collection. We w
 
 ## Supported environments
 
-- **Windows 10 and 11**, in the app window (it shows the interface with Microsoft Edge WebView2). From source it also runs in a normal browser, which is the easiest way to use your own screen reader, zoom or extensions. Linux and macOS are only built and tested in CI.
+- **Windows 10 and 11**, in the app window (it shows the interface with Microsoft Edge WebView2). From source it also runs in a normal browser, which is the easiest way to use your own screen reader, zoom or extensions. A Linux build is published and the tests run on Linux and macOS in CI, but those platforms are not tested by hand.
 - The interface is in English.
 
 ## What we do
@@ -22,6 +22,7 @@ Scrybinder is a desktop app for managing a Magic: The Gathering collection. We w
 - Card images are pictures of printed cards: their text is not available to a screen reader, although the card name, type and status are.
 - The scan feature needs a camera and a way to place cards; if you cannot use it, importing a ManaBox or Moxfield CSV or adding cards by search gives the same result.
 - Legality and other messages in the deck page are plain text but are not announced automatically when they change.
+- The *Brackets* section of Commander decks (added in 0.9.0) has not been checked with a screen reader or for keyboard use yet.
 
 ## Report a barrier
 
