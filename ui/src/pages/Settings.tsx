@@ -257,6 +257,27 @@ function PricesSection({ refresh, jobState }: { refresh: () => void; jobState?: 
   );
 }
 
+/** Commander Spellbook for the two-card combos of a Commander deck's bracket: off until turned on, asked only when "Check for combos" is pressed. */
+function SpellbookSection() {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [err, setErr] = useState("");
+  useEffect(() => { api<{ enabled: boolean }>("/spellbook").then((r) => setOn(r.enabled)).catch((e) => setErr(e.message)); }, []);
+  if (on === null) return null;
+  return (
+    <section className="mt-4 rounded-2xl border border-line bg-surface p-5">
+      <h2 className="font-semibold">Combos for Commander brackets (Commander Spellbook)</h2>
+      <p className="mt-2 text-xs text-mute">
+        Brackets limit two-card combos. Turning this on lets the Brackets section of a Commander deck ask <code>backend.commanderspellbook.com</code> which combos the deck has, when you press
+        <em> Check for combos</em>. The card names of that deck (main deck and commander) are sent, nothing else and nothing from your collection; the answer is kept on your computer for a day. Off, the bracket is a minimum.
+      </p>
+      <label className="mt-3 flex items-center gap-2 text-sm">
+        <input type="checkbox" checked={on} onChange={(e) => api<{ enabled: boolean }>("/spellbook", { method: "POST", body: JSON.stringify({ enabled: e.target.checked }) }).then((r) => { setOn(r.enabled); setErr(""); }).catch((x) => setErr(x.message))} />Check combos with Commander Spellbook
+      </label>
+      {err && <p className="mt-2 text-xs text-danger">{err}</p>}
+    </section>
+  );
+}
+
 export default function Settings({ status, refresh }: { status: Status | null; refresh: () => void }) {
   const running = status?.job.state === "download" || status?.job.state === "import" || status?.job.state === "cardmarket";
   const ij = status?.index_job;
@@ -306,6 +327,7 @@ export default function Settings({ status, refresh }: { status: Status | null; r
         )}
       </section>
       <PricesSection refresh={refresh} jobState={j?.state} />
+      <SpellbookSection />
       <section className="mt-4 rounded-2xl border border-line bg-surface p-5">
         <h2 className="font-semibold">Visual index (Scan)</h2>
         <p className="mt-1 text-sm text-mute">

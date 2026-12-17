@@ -184,7 +184,7 @@ CREATE TABLE IF NOT EXISTS trade_in (
 """
 
 # additive migrations (never delete or rewrite data): (table, column, definition)
-_ADD = [("decks", "folder_id", "INTEGER REFERENCES deck_folders(id) ON DELETE SET NULL"),
+_ADD = [("decks", "folder_id", "INTEGER REFERENCES deck_folders(id) ON DELETE SET NULL"), ("decks", "bracket_target", "INTEGER"),
         ("decks", "cover_card_id", "INTEGER REFERENCES deck_cards(id) ON DELETE SET NULL"), ("deck_cards", "finish", "TEXT"), ("cards", "illustration_id", "TEXT"), ("cards", "image_status", "TEXT"), ("scan_log", "topk_json", "TEXT"),
         ("oracle_cards", "power", "TEXT"), ("oracle_cards", "toughness", "TEXT"), ("trades", "traded_on", "TEXT"), ("shares", "spec", "TEXT"), ("shares", "ref", "TEXT"),
         # sf_*: Scryfall's own prices (eur/eur_foil may hold Cardmarket's instead); cm_*: the Cardmarket price guide of the printing

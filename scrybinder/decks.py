@@ -7,7 +7,7 @@ import json
 import re
 import sqlite3
 
-from . import cardmarket, deckrules, deckstats
+from . import brackets, cardmarket, deckrules, deckstats, spellbook
 
 FORMATS = ("commander", "standard", "pioneer", "modern", "legacy", "vintage", "pauper", "casual")
 BOARDS = ("main", "side", "commander", "maybe")  # maybe never counts towards size, legality or statistics
@@ -24,7 +24,7 @@ SELECT x.*, (SELECT cardmarket_id FROM cards WHERE id = x.image_id) AS cardmarke
        (SELECT full_art OR COALESCE(border_color, 'black') != 'black' OR COALESCE(promo_types, '[]') NOT IN ('[]', '') OR COALESCE(frame_effects, '[]') NOT IN ('[]', '')
           FROM cards WHERE id = x.scryfall_id) AS special_print FROM (
 SELECT d.id, d.oracle_id, d.scryfall_id, d.finish, d.quantity, d.board, o.name, o.mana_cost, o.cmc, o.type_line, o.colors, o.color_identity,
-       o.produced_mana, o.game_changer, o.power, o.toughness,
+       o.produced_mana, o.game_changer, o.power, o.toughness, o.oracle_text,
        (SELECT COALESCE(SUM(c.quantity), 0) FROM collection c JOIN cards k ON k.id = c.scryfall_id
          WHERE k.oracle_id = d.oracle_id AND c.proxy = 0) AS owned,
        (SELECT COALESCE(SUM(quantity), 0) FROM deck_assignments WHERE deck_card_id = d.id) AS assigned,
@@ -115,6 +115,8 @@ def cards(db, deck_id: int) -> list[dict]:
         r["color_identity"] = json.loads(r["color_identity"] or "[]")
         r["produced_mana"] = json.loads(r["produced_mana"] or "[]")
         r["game_changer"] = bool(r["game_changer"])
+        r["bracket_flags"] = brackets.flags(r)  # what the card is for Commander brackets; the rules text itself stays out of the payload
+        del r["oracle_text"]
         r["tags"] = tags.get(r["id"], [])
         r["assignments"] = assignments.get(r["id"], [])
         r["owned_prints"] = held.get(r["id"], [])
@@ -196,16 +198,29 @@ def listing(db) -> list[dict]:
         d["summary"] = summary(cs)
         chosen = next((c["image_id"] for c in cs if c["id"] == d["cover_card_id"]), None)  # set from the card's menu
         d["cover"] = chosen or next((c["image_id"] for c in cs if c["board"] != "maybe"), None)  # else the commander's, boards sort first
+        if d["format"] == "commander" and any(c["board"] in brackets.COUNTED for c in cs):  # offline only: combos are not counted here
+            b = brackets.evaluate(bracket_cards(db, d["id"]))
+            d["bracket"] = {"bracket": b["bracket"], "label": b["label"]}
         out.append(d)
     return out
 
 
 def update(db, deck_id: int, **fields) -> None:
-    _deck(db, deck_id)
+    deck = _deck(db, deck_id)
     folder = {"folder_id": fields["folder_id"]} if "folder_id" in fields else {}  # None puts the deck outside every folder
     cover = {"cover_card_id": fields["cover_card_id"]} if "cover_card_id" in fields else {}  # None goes back to the default cover
+    target = {"bracket_target": fields["bracket_target"]} if "bracket_target" in fields else {}  # None clears the target bracket
     fields = {k: v for k, v in fields.items() if k in ("name", "format", "description") and v is not None}
     _check(format=fields.get("format"))
+    if target:
+        t = target["bracket_target"]
+        if t is not None and not (type(t) is int and 1 <= t <= 5):
+            raise ValueError("the target bracket must be a whole number from 1 to 5")
+        if t is not None and (fields.get("format") or deck["format"]) != "commander":
+            raise ValueError("only Commander decks have a bracket")
+        fields.update(target)
+    elif fields.get("format", "commander") != "commander":
+        fields["bracket_target"] = None  # leaving Commander drops the target bracket
     if folder:
         _folder_ok(db, folder["folder_id"])
         fields.update(folder)
@@ -480,8 +495,8 @@ def duplicate(db, deck_id: int) -> int:
     """Copy of the deck with its cards and tags (assignments of physical copies are not copied)."""
     src = _deck(db, deck_id)
     with db:
-        new = db.execute("INSERT INTO decks (name, format, description) VALUES (?,?,?)",
-                         (f"{src['name']} (copy)", src["format"], src["description"])).lastrowid
+        new = db.execute("INSERT INTO decks (name, format, description, bracket_target) VALUES (?,?,?,?)",
+                         (f"{src['name']} (copy)", src["format"], src["description"], src["bracket_target"])).lastrowid
         for c in db.execute("SELECT * FROM deck_cards WHERE deck_id=?", (deck_id,)).fetchall():
             cid = db.execute("INSERT INTO deck_cards (deck_id, oracle_id, scryfall_id, quantity, board, finish) VALUES (?,?,?,?,?,?)",
                              (new, c["oracle_id"], c["scryfall_id"], c["quantity"], c["board"], c["finish"])).lastrowid
@@ -720,6 +735,55 @@ def legality(db, deck_id: int, reference: str | None = None) -> dict:
         for k in ("keywords", "color_identity", "legalities"):
             r[k] = json.loads(r[k] or ("{}" if k == "legalities" else "[]"))
     return deckrules.check(deck["format"], rows, reference)
+
+
+def bracket_cards(db, deck_id: int) -> list[dict]:
+    """The deck's cards as brackets.evaluate reads them (board, quantity, name, oracle_text, game_changer)."""
+    return [dict(r) for r in db.execute(
+        "SELECT d.board, d.quantity, o.name, o.oracle_text, o.game_changer FROM deck_cards d JOIN oracle_cards o ON o.oracle_id = d.oracle_id"
+        " WHERE d.deck_id=? ORDER BY d.board, o.name", (deck_id,))]
+
+
+def bracket(db, deck_id: int, combos: list | None = None) -> dict:
+    """The Commander bracket of the deck and its target (see brackets); `combos`: the two-card combos found, None when not checked."""
+    deck = _deck(db, deck_id)
+    if deck["format"] != "commander":
+        return {"applies": False}
+    return {"applies": True, **brackets.evaluate(bracket_cards(db, deck_id), combos, deck["bracket_target"])}
+
+
+def mark_brackets(db, deck_id: int, rows: list[dict], previews: bool = True) -> list[dict]:
+    """Adds `bracket` to each row (a dict with an oracle_id) for a Commander deck: {flags} and, with `previews`, what adding the card
+    does to the deck's bracket and target (see brackets.preview). Other formats are left alone. Returns the rows."""
+    deck = _deck(db, deck_id)
+    if deck["format"] != "commander" or not rows:
+        return rows
+    info = {}
+    ids = list({r["oracle_id"] for r in rows})
+    for k in range(0, len(ids), 400):
+        mark = ",".join("?" * len(ids[k:k + 400]))
+        info.update({r["oracle_id"]: dict(r) for r in db.execute(
+            f"SELECT oracle_id, name, oracle_text, game_changer FROM oracle_cards WHERE oracle_id IN ({mark})", ids[k:k + 400])})
+    cs = bracket_cards(db, deck_id)
+    saved = spellbook.known(db, cs)  # the combos of exactly this card list, when they were checked
+    combos = saved["combos"] if saved else None
+    completes: dict[str, list[str]] = {}  # a card that would finish a two-card combo -> the deck cards it pairs with
+    for p in (saved or {}).get("potential", []):
+        completes.setdefault(spellbook._key(p["missing"]), []).append(p["have"])
+    before = brackets.evaluate(cs, combos, deck["bracket_target"])
+    present = {c["name"] for c in cs if c["board"] in brackets.COUNTED}  # already in the deck: adding it again changes nothing
+    for r in rows:
+        c = info.get(r["oracle_id"])
+        if not c:
+            continue
+        if not previews or c["name"] in present:
+            r["bracket"] = {"flags": brackets.flags(c)}
+            continue
+        pairs = [[h, c["name"]] for h in completes.get(spellbook._key(c["name"]), []) if h in present]
+        r["bracket"] = brackets.preview(cs, c, None if combos is None else [*combos, *pairs], deck["bracket_target"], before)
+        if pairs:
+            r["bracket"]["completes"] = [p[0] for p in pairs]
+    return rows
 
 
 def stats(db, deck_id: int) -> dict:

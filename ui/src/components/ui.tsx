@@ -128,16 +128,16 @@ export function Badge({ children, foil }: { children: React.ReactNode; foil?: bo
 }
 
 export function useToast() {
-  const [msg, setMsg] = useState<{ text: string; err?: boolean } | null>(null);
+  const [msg, setMsg] = useState<{ text: string; err: boolean | "warn" } | null>(null);
   useEffect(() => {
     if (!msg) return;
-    const t = setTimeout(() => setMsg(null), 3500);
+    const t = setTimeout(() => setMsg(null), msg.err === "warn" ? 9000 : 3500);  // a warning has more to read
     return () => clearTimeout(t);
   }, [msg]);
   const node = msg && (
-    <div role="status" className={`fixed bottom-5 right-5 z-[60] rounded-xl border px-4 py-3 text-sm shadow-xl ${msg.err ? "border-danger/50 bg-surface text-danger" : "border-ok/40 bg-surface text-ok"}`}>
+    <div role="status" className={`fixed bottom-5 right-5 z-[60] rounded-xl border px-4 py-3 text-sm shadow-xl ${msg.err === "warn" ? "max-w-md border-gold/50 bg-surface text-gold" : msg.err ? "border-danger/50 bg-surface text-danger" : "border-ok/40 bg-surface text-ok"}`}>
       {msg.text}
     </div>
   );
-  return { toast: (text: string, err = false) => setMsg({ text, err }), node };
+  return { toast: (text: string, err: boolean | "warn" = false) => setMsg({ text, err }), node };
 }

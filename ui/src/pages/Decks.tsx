@@ -43,7 +43,7 @@ function DeckCard({ d, legality, folders, onOpen, onMove, onMenu }: { d: DeckInf
         <div className="flex flex-col gap-1.5 p-4 pb-2">
           <div className="truncate text-base font-medium leading-tight">{d.name}</div>
           <div className="flex items-center justify-between text-sm text-mute">
-            <span>{label(d.format)} · {d.summary.cards} cards</span>
+            <span>{label(d.format)} · {d.summary.cards} cards{d.bracket && <> · <span className="text-ink" title={`Commander bracket ${d.bracket.label} (two-card combos are not counted here)${d.bracket_target ? `, target ${d.bracket_target}` : ""}`} aria-label={`Bracket ${d.bracket.label}`}>B{d.bracket.label}</span></>}</span>
             <Seal format={d.format} legality={legality} />
           </div>
           <div className="text-xs text-mute tabular-nums">
