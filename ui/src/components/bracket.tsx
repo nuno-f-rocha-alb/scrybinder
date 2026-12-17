@@ -28,8 +28,8 @@ export function BracketMarks({ flags, compact = false, className = "" }: { flags
 
 /** For a card you could add: what it is, and a gold line when it would raise the bracket or go over the target. */
 export function BracketAdd({ b, compact = false }: { b?: RowBracket; compact?: boolean }) {
-  if (!b?.flags.length && !b?.raises && !b?.breaks_target) return null;
-  const warn = b.raises ? `Would make this a bracket ${LABEL(b.after!)} deck` : b.breaks_target ? "Goes over your bracket target" : "";
+  if (!b?.flags.length && !b?.raises && !b?.breaks_target && !b?.completes?.length) return null;
+  const warn = [b.completes?.length ? `Makes a two-card combo with ${b.completes.join(", ")}` : "", b.raises ? `Would make this a bracket ${LABEL(b.after!)} deck` : b.breaks_target ? "Goes over your bracket target" : ""].filter(Boolean).join(" · ");
   return (
     <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
       <BracketMarks flags={b.flags} compact={compact} />
@@ -62,6 +62,9 @@ export function BracketPanel({ deckId, info, onChanged, toast, onCard, onClose }
   const run = (p: Promise<unknown>) => { setBusy(true); p.then(onChanged).catch((e) => toast((e as Error).message, true)).finally(() => setBusy(false)); };
   const names = (cards: (string | string[])[]) => [...new Set(cards.flat())];
   const limit = (k: keyof BracketInfo["counts"]) => (k === "combos" ? (limits.combos ? null : 0) : limits[k]);
+  const byMissing = new Map<string, string[]>();
+  for (const p of info.spellbook.potential) byMissing.set(p.missing, [...(byMissing.get(p.missing) ?? []), p.have]);
+  const missing = [...byMissing.entries()];
   return (
     <section className="mb-4 rounded-xl border border-line bg-surface p-4" aria-label="Commander Brackets">
       <div className="mb-2 flex items-center gap-2">
@@ -96,6 +99,18 @@ export function BracketPanel({ deckId, info, onChanged, toast, onCard, onClose }
           );
         })}
       </dl>
+
+      {info.spellbook.potential.length > 0 && (
+        <div className="mb-3 text-sm">
+          <h4 className="mb-1 text-xs font-semibold text-mute">One card short of a two-card combo ({missing.length})</h4>
+          <ul className="space-y-0.5">
+            {missing.slice(0, 10).map(([card, partners]) => (
+              <li key={card}><button className="cursor-pointer text-accent hover:underline" onClick={() => onCard(card)}>{card}</button>{" with "}{partners.join(", ")}</li>
+            ))}
+          </ul>
+          <p className="mt-1 text-xs text-mute">{missing.length > 10 ? `And ${missing.length - 10} more. ` : ""}Adding any of these puts the deck in bracket 4 or above (two-card combos are allowed from bracket 4).</p>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-end gap-4">
         <label className="block text-xs text-mute"><span className="mb-1 block">Target bracket</span>

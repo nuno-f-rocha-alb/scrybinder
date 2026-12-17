@@ -5,7 +5,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 ## [Unreleased]
 
 ### Added
-- Commander Brackets: a Commander deck shows the bracket its cards fit (Wizards of the Coast's guide) and why, you can set the bracket your table agreed on, Game Changers are marked in the deck, in search results and in suggestions, and adding a card that would raise the bracket or go over your target shows a warning. Two-card combos can be checked with Commander Spellbook, which is off until you turn it on in Settings (it receives the deck's card names when you press *Check for combos*).
+- Commander Brackets: a Commander deck shows the bracket its cards fit (Wizards of the Coast's guide) and why, you can set the bracket your table agreed on, Game Changers are marked in the deck, in search results and in suggestions, and adding a card that would raise the bracket or go over your target shows a warning. Two-card combos can be checked with Commander Spellbook, which is off until you turn it on in Settings (it receives the deck's card names when you press *Check for combos*). After a check, the Brackets section lists the cards that are one card short of a two-card combo, and adding a card that would finish one shows a warning.
 
 ### Fixed
 - The Decks page no longer shows a second scroll bar next to the page's own one.

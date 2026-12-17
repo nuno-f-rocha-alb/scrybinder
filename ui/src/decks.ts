@@ -16,7 +16,7 @@ export type DeckCard = {
 /** What a card is for Commander brackets (the server decides). */
 export type BracketFlag = "game_changer" | "fast_mana" | "extra_turns" | "land_denial";
 /** What adding one copy of a card would do to the deck's bracket (search results and suggestions). */
-export type RowBracket = { flags: BracketFlag[]; after?: number; raises?: boolean; breaks_target?: boolean };
+export type RowBracket = { flags: BracketFlag[]; after?: number; raises?: boolean; breaks_target?: boolean; completes?: string[] };
 export type BracketReason = { rule: string; message: string; cards: (string | string[])[] };
 export type BracketInfo = {
   applies: true; bracket: 2 | 3 | 4 | 5; label: string; target: number | null; at_least: boolean; combos_checked: boolean;
@@ -24,7 +24,7 @@ export type BracketInfo = {
   cards: Record<"game_changers" | "fast_mana" | "extra_turns" | "land_denial", string[]> & { combos: string[][] };
   reasons: (BracketReason & { bracket: number })[]; over_target: BracketReason[];
   limits: Record<string, Record<"game_changers" | "fast_mana" | "extra_turns" | "land_denial", number | null> & { combos: boolean }>;
-  spellbook: { enabled: boolean; fetched: number | null; stale: boolean };
+  spellbook: { enabled: boolean; fetched: number | null; stale: boolean; potential: { have: string; missing: string }[] };
 };
 export type Bracket = { applies: false } | BracketInfo;
 export const BRACKET_NAMES: Record<number, string> = { 1: "Exhibition", 2: "Battlecruiser", 3: "Clash", 4: "High-Power", 5: "Unlimited" };

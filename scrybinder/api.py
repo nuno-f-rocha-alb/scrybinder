@@ -750,8 +750,7 @@ def create_app(db=None, token: str | None = None, allowed_hosts: set[str] | None
         return _wrap(decks.legality, db, deck_id, reference)
 
     def _spellbook_on() -> bool:
-        r = db.execute("SELECT value FROM meta WHERE key='spellbook_enabled'").fetchone()
-        return bool(r and r[0] == "1")
+        return spellbook.enabled(db)
 
     @app.get("/api/spellbook")
     def spellbook_status():
@@ -772,12 +771,12 @@ def create_app(db=None, token: str | None = None, allowed_hosts: set[str] | None
             raise HTTPException(403, "Commander Spellbook is off: turn it on first")
         if not res["applies"]:
             return res
-        res["spellbook"] = {"enabled": on, "fetched": None, "stale": False}
+        res["spellbook"] = {"enabled": on, "fetched": None, "stale": False, "potential": []}
         if on:
             req = spellbook.body(decks.bracket_cards(db, deck_id))
             saved = _wrap(spellbook.fetch, req, dbmod.DATA_DIR) if check else spellbook.cached(req, dbmod.DATA_DIR)
             if saved:
-                res = {**_wrap(decks.bracket, db, deck_id, saved["combos"]), "spellbook": {"enabled": True, "fetched": saved["fetched"], "stale": saved.get("stale", False)}}
+                res = {**_wrap(decks.bracket, db, deck_id, saved["combos"]), "spellbook": {"enabled": True, "fetched": saved["fetched"], "stale": saved.get("stale", False), "potential": saved.get("potential", [])}}
         return res
 
     @app.get("/api/decks/{deck_id}/bracket")

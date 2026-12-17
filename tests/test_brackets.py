@@ -42,6 +42,12 @@ def test_a_fast_mana_card_that_is_not_a_game_changer_is_just_a_card():
     assert B.evaluate([card(FAST[0], gc=False)], combos=[])["bracket"] == 2
 
 
+@pytest.mark.parametrize("name", ["Mox Opal", "Mox Amber", "Gemstone Caverns"])
+def test_the_december_2026_moxen_are_fast_mana_game_changers(name):
+    assert B.flags(card(name, gc=True)) == ["game_changer", "fast_mana"]
+    assert B.evaluate([card(name, gc=True)], combos=[])["bracket"] == 4  # out of bracket 3
+
+
 def test_a_two_card_combo_needs_bracket_four():
     deck = [card("Thassa's Oracle"), card("Demonic Consultation")]
     r = B.evaluate(deck, combos=[["Thassa's Oracle", "Demonic Consultation"]])
@@ -256,7 +262,7 @@ def test_bracket_route_never_touches_the_network_and_sees_only_the_saved_answer(
     monkeypatch.setattr(spellbook, "TRANSPORT", httpx.MockTransport(lambda r: calls.append(r) or httpx.Response(500)))
     c = _client(db, tmp_path, monkeypatch)
     d, ids = _commander_deck(db, 0)
-    assert c.get(f"/api/decks/{d}/bracket").json()["spellbook"] == {"enabled": False, "fetched": None, "stale": False}
+    assert c.get(f"/api/decks/{d}/bracket").json()["spellbook"] == {"enabled": False, "fetched": None, "stale": False, "potential": []}
     c.post("/api/spellbook", json={"enabled": True})
     r = c.get(f"/api/decks/{d}/bracket").json()
     assert r["bracket"] == 2 and r["at_least"] is True and r["combos_checked"] is False and calls == []
@@ -317,3 +323,22 @@ def test_a_saved_combo_file_without_a_date_is_ignored(tmp_path):
     path.parent.mkdir(parents=True)
     path.write_text('{"combos": []}', encoding="utf-8")
     assert spellbook.cached(req, tmp_path) is None
+
+
+def test_a_card_that_finishes_a_two_card_combo_is_marked_from_the_saved_answer(db, tmp_path, monkeypatch):
+    c = _client(db, tmp_path, monkeypatch)
+    d, ids = _commander_deck(db, 1)
+    a, finisher, plain = ids[1], ids[7], ids[6]
+    name = lambda o: db.execute("SELECT name FROM oracle_cards WHERE oracle_id=?", (o,)).fetchone()[0]
+    answer = {"results": {"included": [], "almost_included": [{"uses": [{"card": {"name": name(a)}}, {"card": {"name": name(finisher)}}]}]}}
+    monkeypatch.setattr(spellbook, "TRANSPORT", httpx.MockTransport(lambda r: httpx.Response(200, json=answer)))
+    rows = lambda: {r["oracle_id"]: r["bracket"] for r in oracle.search(db, deck=d, limit=50)["rows"]}
+    assert "completes" not in rows()[finisher]  # nothing known until the combos are checked
+    c.post("/api/spellbook", json={"enabled": True})
+    assert "completes" not in rows()[finisher]
+    r = c.post(f"/api/decks/{d}/bracket/combos").json()
+    assert r["bracket"] == 3 and r["spellbook"]["potential"] == [{"have": name(a), "missing": name(finisher)}]
+    assert rows()[finisher]["completes"] == [name(a)] and rows()[finisher]["after"] == 4 and rows()[finisher]["raises"] is True
+    assert "completes" not in rows()[plain] and rows()[plain]["after"] == 3
+    c.post("/api/spellbook", json={"enabled": False})
+    assert "completes" not in rows()[finisher]  # off again: the saved answer is not used

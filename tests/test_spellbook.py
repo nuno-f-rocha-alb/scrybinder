@@ -22,7 +22,15 @@ ANSWER = {"results": {"included": [
     variant("Thassa's Oracle", "Card Not In The Deck"),   # a card outside the list
     variant("Atraxa", "Boom"),                             # a front-face name matches "Boom // Bust"
     {"uses": "garbage"}, {"nothing": 1}],
-    "almostIncluded": [variant("Thassa's Oracle", "Forest")]}}
+    "almost_included": [
+        variant("thassa's oracle", "Tainted Pact"),            # one card short of a two-card combo: potential
+        variant("Tainted Pact", "Thassa's Oracle"),            # the same pair the other way round: once
+        variant("Atraxa", "Boom // Bust"),                    # both in the deck: not "almost"
+        variant("Card Not In The Deck", "Another Missing"),   # none of the deck's cards: nothing to say
+        variant("Thassa's Oracle", "Third Card", "Fourth Card"),  # more than two cards
+        {**variant("Demonic Consultation", "Needs A Template"), "requires": [{"template": {"name": "any sac outlet"}}]},  # a template is a third card
+        variant("Boom", "Mana Drain"),                         # a front-face name matches "Boom // Bust"
+        {"uses": "garbage"}]}}
 
 
 @pytest.fixture
@@ -52,10 +60,26 @@ def test_body_has_only_names_and_quantities_of_main_and_commander():
 
 def test_fetch_keeps_two_card_combos_inside_the_list_with_the_decks_names(tmp_path, net):
     r = spellbook.fetch(spellbook.body(CARDS), tmp_path, now=1000)
-    assert r == {"fetched": 1000, "stale": False, "combos": [["Demonic Consultation", "Thassa's Oracle"], ["Atraxa", "Boom // Bust"]]}
+    assert r["combos"] == [["Demonic Consultation", "Thassa's Oracle"], ["Atraxa", "Boom // Bust"]] and (r["fetched"], r["stale"]) == (1000, False)
     [req] = net["requests"]
     sent = json.loads(req.content)
     assert set(sent) == {"main", "commanders"} and str(req.url) == spellbook.URL and req.headers["user-agent"].startswith("Scrybinder/")
+
+
+def test_fetch_also_keeps_the_two_card_combos_one_card_short(tmp_path, net):
+    r = spellbook.fetch(spellbook.body(CARDS), tmp_path, now=1000)
+    assert r["potential"] == [{"have": "Boom // Bust", "missing": "Mana Drain"}, {"have": "Thassa's Oracle", "missing": "Tainted Pact"}]
+    net["content"] = json.dumps({"results": {"included": [], "almostIncluded": [variant("Forest", "Gaea's Cradle")]}}).encode()
+    other = spellbook.body(CARDS + [{"name": "Island", "quantity": 1, "board": "main"}])  # another list: asked again; camel-cased keys also read
+    assert spellbook.fetch(other, tmp_path, now=1000)["potential"] == [{"have": "Forest", "missing": "Gaea's Cradle"}]
+
+
+def test_an_answer_saved_before_potential_combos_still_reads(tmp_path):
+    req = spellbook.body(CARDS)
+    path = spellbook._path(req, tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text('{"fetched": 5, "combos": []}', encoding="utf-8")
+    assert spellbook.cached(req, tmp_path)["combos"] == [] and spellbook.cached(req, tmp_path).get("potential", []) == []
 
 
 def test_a_fresh_saved_answer_makes_no_request_and_another_list_does_not_share_it(tmp_path, net):
@@ -101,3 +125,13 @@ def test_an_empty_deck_asks_nothing(tmp_path, net):
     with pytest.raises(ValueError, match="no cards"):
         spellbook.fetch(spellbook.body([]), tmp_path)
     assert net["requests"] == []
+
+
+def test_an_old_saved_answer_without_potential_is_asked_again_and_a_malformed_one_is_cleaned(tmp_path, net):
+    req = spellbook.body(CARDS)
+    path = spellbook._path(req, tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text('{"fetched": 1000, "combos": []}', encoding="utf-8")
+    assert spellbook.fetch(req, tmp_path, now=1000 + 60)["potential"] and len(net["requests"]) == 1
+    path.write_text('{"fetched": 1000, "combos": [], "potential": [{"have": "A"}, 5, {"have": "A", "missing": "B"}]}', encoding="utf-8")
+    assert spellbook.cached(req, tmp_path)["potential"] == [{"have": "A", "missing": "B"}]

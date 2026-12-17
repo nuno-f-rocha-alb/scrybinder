@@ -7,7 +7,7 @@ import json
 import re
 import sqlite3
 
-from . import brackets, cardmarket, deckrules, deckstats
+from . import brackets, cardmarket, deckrules, deckstats, spellbook
 
 FORMATS = ("commander", "standard", "pioneer", "modern", "legacy", "vintage", "pauper", "casual")
 BOARDS = ("main", "side", "commander", "maybe")  # maybe never counts towards size, legality or statistics
@@ -765,13 +765,24 @@ def mark_brackets(db, deck_id: int, rows: list[dict], previews: bool = True) -> 
         info.update({r["oracle_id"]: dict(r) for r in db.execute(
             f"SELECT oracle_id, name, oracle_text, game_changer FROM oracle_cards WHERE oracle_id IN ({mark})", ids[k:k + 400])})
     cs = bracket_cards(db, deck_id)
-    before = brackets.evaluate(cs, None, deck["bracket_target"])
+    saved = spellbook.known(db, cs)  # the combos of exactly this card list, when they were checked
+    combos = saved["combos"] if saved else None
+    completes: dict[str, list[str]] = {}  # a card that would finish a two-card combo -> the deck cards it pairs with
+    for p in (saved or {}).get("potential", []):
+        completes.setdefault(spellbook._key(p["missing"]), []).append(p["have"])
+    before = brackets.evaluate(cs, combos, deck["bracket_target"])
     present = {c["name"] for c in cs if c["board"] in brackets.COUNTED}  # already in the deck: adding it again changes nothing
     for r in rows:
         c = info.get(r["oracle_id"])
-        if c:
-            r["bracket"] = (brackets.preview(cs, c, None, deck["bracket_target"], before) if previews and c["name"] not in present
-                            else {"flags": brackets.flags(c)})
+        if not c:
+            continue
+        if not previews or c["name"] in present:
+            r["bracket"] = {"flags": brackets.flags(c)}
+            continue
+        pairs = [[h, c["name"]] for h in completes.get(spellbook._key(c["name"]), []) if h in present]
+        r["bracket"] = brackets.preview(cs, c, None if combos is None else [*combos, *pairs], deck["bracket_target"], before)
+        if pairs:
+            r["bracket"]["completes"] = [p[0] for p in pairs]
     return rows
 
 

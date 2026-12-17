@@ -12,7 +12,7 @@ COUNTED = ("main", "commander")
 
 # The PDF names categories, not cards: these two lists are the maintainer's reading of "Permanent Fast Mana" and "Mass Land Denial".
 # Fast mana counts only when the card is also a Game Changer (the PDF limits it as a category *of* Game Changers); one-shot mana is out.
-FAST_MANA = frozenset({"Mana Crypt", "Mana Vault", "Grim Monolith", "Chrome Mox", "Mox Diamond", "Ancient Tomb"})
+FAST_MANA = frozenset({"Mana Crypt", "Mana Vault", "Grim Monolith", "Chrome Mox", "Mox Diamond", "Ancient Tomb", "Mox Opal", "Mox Amber", "Gemstone Caverns"})
 MASS_LAND_DENIAL = frozenset({
     "Armageddon", "Ravages of War", "Catastrophe", "Devastation", "Jokulhaups", "Obliterate", "Decree of Annihilation", "Ruination",
     "Impending Disaster", "Cataclysm", "Apocalypse", "Sunder", "Boom // Bust", "Tsunami", "Boiling Seas", "Acid Rain", "Global Ruin",
