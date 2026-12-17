@@ -106,6 +106,7 @@ export default function Deck({ id, onBack, focusOracle, onOpenDeck }: { id: numb
   const [pickId, setPickId] = useState<number | null>(null);
   const [missingFor, setMissingFor] = useState<DeckCardT | null>(null);
   const [detailsId, setDetailsId] = useState<number | null>(null);
+  const [detailsPrint, setDetailsPrint] = useState<string | null>(null);  // a printing opened by name (the Brackets section), deck card or not
   const [copyFor, setCopyFor] = useState<DeckCardT | null>(null);
   const menu = useContextMenu();
   const hovered = useRef<number | null>(null);  // the id of the card under the pointer or focus: the target of the Alt+number shortcuts
@@ -268,7 +269,14 @@ export default function Deck({ id, onBack, focusOracle, onOpenDeck }: { id: numb
           onCard={(n) => { const c = deck.cards.find((x) => x.name === n); if (c) setPreview(toPreview(c)); }} />}
 
         {showBrackets && bracket?.applies && <BracketPanel deckId={id} info={bracket} onChanged={reload} toast={toast} onClose={() => setShowBrackets(false)}
-          onCard={(n) => { const c = deck.cards.find((x) => x.name === n); if (c) setPreview(toPreview(c)); }} />}
+          onCard={(n) => {
+            const c = deck.cards.find((x) => x.name === n);
+            if (c?.image_id) return setDetailsPrint(c.image_id);
+            api<{ rows: OracleRow[] }>("/oracle/search?" + qs({ q: n, limit: 10 })).then(({ rows }) => {
+              const r = rows.find((x) => x.name.toLowerCase() === n.toLowerCase()) ?? rows[0];
+              if (r?.id) setDetailsPrint(r.id); else toast(`No details found for ${n}`, true);
+            }).catch((e) => toast((e as Error).message, true));
+          }} />}
 
         {tab === "visual" && <DeckVisual deck={deck} onOpen={zoomTo} onHover={(c) => setPreview(toPreview(c))} toast={toast} />}
 
@@ -381,6 +389,7 @@ export default function Deck({ id, onBack, focusOracle, onOpenDeck }: { id: numb
         const to = (k: number) => () => setDetailsId(order[k].id);
         return at?.image_id ? <CardDetails printId={at.image_id} onClose={() => setDetailsId(null)} prev={i > 0 ? to(i - 1) : undefined} next={i >= 0 && i < order.length - 1 ? to(i + 1) : undefined} /> : null;
       })()}
+      {detailsPrint && <CardDetails printId={detailsPrint} onClose={() => setDetailsPrint(null)} />}
       {switchId !== null && deck.cards.find((c) => c.id === switchId) && (() => { const c = deck.cards.find((x) => x.id === switchId)!;
         return <PrintingDialog deckId={id} oracleId={c.oracle_id} name={c.name} current={c.scryfall_id} currentFinish={c.finish} onClose={() => setSwitchId(null)}
           onPick={(sid, finish) => { setSwitchId(null); patchCard(c, { scryfall_id: sid, finish });
