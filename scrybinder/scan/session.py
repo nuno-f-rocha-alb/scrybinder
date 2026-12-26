@@ -32,14 +32,19 @@ def decode(data: bytes, max_side: int = MAX_SIDE) -> np.ndarray | None:
     return cv2.resize(img, None, fx=s, fy=s, interpolation=cv2.INTER_AREA) if s < 1 else img
 
 
-def identify_image(ident: Identifier, img: np.ndarray, warped: bool = False):
-    """Photo (or already rectified card) → (630x880 card, card detected?, identification result)."""
+def identify_image(ident: Identifier, img: np.ndarray, warped: bool = False, full: bool = False):
+    """Photo (or already rectified card) → (630x880 card, card detected?, identification result). `full`: every name read."""
     card, detected = (img, True) if warped else card_from_photo(img)
-    res = ident.identify(card)
-    if res["ocr"]["name_match"] < 85:  # weak reading: the card may be in a toploader; try the inner quadrilateral
+    res = ident.identify(card, full=full)
+    # weak reading: the card may be in a toploader; try the inner quadrilateral, unless the artwork leaves no doubt. Tied reprints
+    # (settled, not sure) still go: the inner crop can line the set code and number up.
+    settled = res.get("visual", {}).get("settled")
+    sure = not full and settled and res["confidence"] == "high"
+    if res["ocr"]["name_match"] < 85 and not sure:
         alt = inner_card(card)
         if alt is not None:
-            res2 = ident.identify(alt)
+            # it has to beat the outer card's name to be taken: an unsettled outer had every read, so the inner gets every read too
+            res2 = ident.identify(alt, full=full or not settled)
             if res2["ocr"]["name_match"] > res["ocr"]["name_match"]:
                 card, res = alt, res2
     return card, detected, res

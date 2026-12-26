@@ -20,9 +20,23 @@ AUTO_BULK_DAYS = 1  # the app refreshes itself on start-up when the bulk data is
 _COLS = ("id oracle_id name set_code set_name collector_number released_at rarity layout lang type_line "
          "full_art border_color frame frame_effects promo_types finishes cardmarket_id eur eur_foil eur_etched "
          "image_small image_normal digital illustration_id image_status sf_eur sf_eur_foil").split()
-_INSERT = f"INSERT OR REPLACE INTO cards ({','.join(_COLS)}) VALUES ({','.join('?' * len(_COLS))})"
 
-_FACE = "INSERT OR REPLACE INTO card_faces (card_id, face, illustration_id, image_normal) VALUES (?,?,?,?)"
+
+def _upsert(table: str, cols: list[str], key: list[str]) -> str:
+    """INSERT that rewrites the row already there only when a value differs. eur/eur_foil are not compared: they may hold Cardmarket's
+    price (cardmarket.apply lays it out after the import), and sf_eur/sf_eur_foil carry Scryfall's."""
+    rest = [c for c in cols if c not in key]
+    cmp = [c for c in rest if c not in ("eur", "eur_foil")]
+    return (f"INSERT INTO {table} ({','.join(cols)}) VALUES ({','.join('?' * len(cols))}) ON CONFLICT({','.join(key)}) DO UPDATE SET "
+            f"{','.join(f'{c}=excluded.{c}' for c in rest)} WHERE ({','.join(f'{table}.{c}' for c in cmp)}) IS NOT ({','.join(f'excluded.{c}' for c in cmp)})")
+
+
+_INSERT = _upsert("cards", _COLS, ["id"])
+# A day's change is nearly always prices alone: written by themselves first, they leave the indexes on cards untouched (several times faster)
+_PRICES = (f"UPDATE cards SET {','.join(f'{c}=?{_COLS.index(c) + 1}' for c in ('eur', 'eur_foil', 'eur_etched', 'sf_eur', 'sf_eur_foil'))} WHERE id=?1"
+           f" AND (eur_etched, sf_eur, sf_eur_foil) IS NOT ({','.join(f'?{_COLS.index(c) + 1}' for c in ('eur_etched', 'sf_eur', 'sf_eur_foil'))})")
+
+_FACE = _upsert("card_faces", ["card_id", "face", "illustration_id", "image_normal"], ["card_id", "face"])
 
 
 def _price(v):
@@ -134,6 +148,7 @@ def import_bulk(db, path: Path | str, progress=None) -> int:
     def flush():  # one short transaction per batch: the writer lock is free in between, so what the user does in the app is not held up
         nonlocal n
         with db:
+            db.executemany(_PRICES, batch)
             db.executemany(_INSERT, batch)
             db.executemany(_FACE, faces)
         n += len(batch)
@@ -142,6 +157,7 @@ def import_bulk(db, path: Path | str, progress=None) -> int:
         if progress:
             progress(n)
 
+    db.execute("PRAGMA cache_size=-65536")  # 64 MB: the ids are random, so the default 2 MB cache rereads index pages over and over
     for c in _iter_cards(path):
         if "id" not in c or "name" not in c:  # ponytail: skip entries without id/name instead of failing the whole import
             continue

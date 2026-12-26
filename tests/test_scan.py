@@ -682,6 +682,122 @@ def test_identify_reads_the_bottom_strip_once_alongside_the_name(db, monkeypatch
     assert len(calls) == 1 and res["candidates"] and res["candidates"][0]["name"] == name
 
 
+# --- the visual index settles the answer: name retries only when it does not ---
+
+def _stub_index(db, tmp_path, monkeypatch, art, reads):
+    """An Identifier with a stand-in visual index (`art`: similarity of cards A and B) and scripted name reads: `reads(card)` lists
+    the texts of one orientation. Returns (identifier, ids, names, the card, how many reads each image gave)."""
+    from scrybinder.scan import visual
+    a, b = db.execute("SELECT id, name FROM cards WHERE digital=0 AND LENGTH(name) > 6 AND name NOT LIKE '%//%'"
+                      " GROUP BY name ORDER BY name LIMIT 2").fetchall()
+    ids, names = (a[0], b[0]), (a[1], b[1])
+
+    class Index:
+        def best_orientation(self, card, w, try_rotated, sets=frozenset()):
+            return {i: (s, s) for i, s in zip(ids, art)}, max(art), None
+
+        def stamp_scores(self, card, _ids):
+            return {}
+
+    pulls = {}
+
+    def fake_reads(card):
+        key = card.tobytes()
+        for text in reads(card):
+            pulls[key] = pulls.get(key, 0) + 1
+            yield text.format(*names), 90.0
+
+    monkeypatch.setattr(visual, "DATA_DIR", tmp_path)  # default weights
+    monkeypatch.setattr(identify, "name_reads", fake_reads)
+    monkeypatch.setattr(identify, "read_bottom", lambda card: {"numbers": [], "tokens": [], "text": ""})
+    ident = identify.Identifier(db)
+    ident._vis, ident._vis_tried = Index(), True
+    card = np.zeros((880, 630, 3), np.uint8)
+    card[:10] = 255  # so the 180° image differs
+
+    def count(img):
+        return pulls.get(img.tobytes(), 0), pulls.get(cv2.rotate(img, cv2.ROTATE_180).tobytes(), 0)
+
+    return ident, ids, names, card, count
+
+
+def test_good_art_needs_one_name_read_per_side_and_no_inner_card(db, tmp_path, monkeypatch):
+    from scrybinder.scan import session
+    ident, ids, _, card, count = _stub_index(db, tmp_path, monkeypatch, (0.95, 0.5), lambda c: ["zzz", "{0}", "zzz"])
+    inner = []
+    monkeypatch.setattr(session, "inner_card", inner.append)
+    res = session.identify_image(ident, card, warped=True)[2]
+    assert res["visual"]["settled"] and res["candidates"][0]["id"] == ids[0]
+    assert count(card) == (1, 1) and not inner
+
+
+def test_low_art_runs_the_retries_and_the_name_rescues(db, tmp_path, monkeypatch):
+    ident, ids, _, card, count = _stub_index(db, tmp_path, monkeypatch, (0.7, 0.5), lambda c: ["zzz", "{1}", "zzz"])
+    res = ident.identify(card)
+    assert not res["visual"]["settled"] and res["candidates"][0]["id"] == ids[1] and res["ocr"]["name_match"] == 100
+    assert not res["ocr"]["rotated"] and count(card) == (2, 1)  # the upright retry is good: the other side is not read again
+
+
+def test_a_good_first_name_read_needs_no_retries(db, tmp_path, monkeypatch):
+    ident, _, _, card, count = _stub_index(db, tmp_path, monkeypatch, (0.5, 0.4), lambda c: ["{0}", "zzz"])
+    assert ident.identify(card)["ocr"]["name_match"] >= 92
+    assert count(card) == (1, 0)
+
+
+def test_a_close_card_of_another_name_runs_the_retries(db, tmp_path, monkeypatch):
+    ident, _, _, card, count = _stub_index(db, tmp_path, monkeypatch, (0.95, 0.93), lambda c: ["zzz", "zzz", "zzz"])
+    looked, real = [], ident._vis.best_orientation
+    ident._vis.best_orientation = lambda *a, **k: looked.append(1) or real(*a, **k)
+    assert not ident.identify(card)["visual"]["settled"]
+    assert count(card) == (3, 3)  # all of them, the first ones not read twice
+    assert len(looked) == 1  # same image after the retries: not embedded again
+
+
+def test_the_inner_card_gets_every_name_read(db, tmp_path, monkeypatch):
+    from scrybinder.scan import session
+    inside = np.full((880, 630, 3), 40, np.uint8)
+    inside[:10] = 200
+    outer = lambda c: ["zzz", "zzz"]  # noqa: E731
+
+    def reads(c):
+        return ["zzz", "{0}"] if c[20, 20, 0] == 40 else outer(c)
+
+    ident, _, names, card, count = _stub_index(db, tmp_path, monkeypatch, (0.7, 0.5), reads)
+    monkeypatch.setattr(session, "inner_card", lambda c: inside)
+    got, _, res = session.identify_image(ident, card, warped=True)
+    assert got is inside and res["ocr"]["name"] == names[0] and count(inside) == (2, 0)
+
+
+@pytest.mark.parametrize("settled, confidence, full, calls", [
+    (True, "high", False, [False]),        # sure: no inner card
+    (True, "low", False, [False, False]),  # reprints tied: the inner crop is tried, read as lightly as the outer
+    (False, "low", False, [False, True]),  # the outer had every read, so the inner does too
+    (True, "high", True, [True, True])])   # the caller asked for every read
+def test_how_the_inner_card_is_read(monkeypatch, settled, confidence, full, calls):
+    from scrybinder.scan import session
+    seen = []
+
+    class Ident:
+        def identify(self, card, full=False):
+            seen.append(full)
+            return {"ocr": {"name_match": 0}, "confidence": confidence, "visual": {"settled": settled}}
+
+    monkeypatch.setattr(session, "inner_card", lambda c: c)
+    session.identify_image(Ident(), np.zeros((880, 630, 3), np.uint8), warped=True, full=full)
+    assert seen == calls
+
+
+def test_parallel_name_reads_keep_their_order(monkeypatch):
+    def plain(gray):
+        time.sleep(0.05)
+        return "slow", 1.0
+
+    monkeypatch.setattr(identify, "_plain_read", plain)
+    monkeypatch.setattr(identify, "_ocr", lambda gray, psm, scale: ("fast", 2.0))
+    got = [text for text, _ in identify.name_reads(np.zeros((880, 630, 3), np.uint8))]
+    assert got == ["fast", "slow", "slow"] * 3  # a slow early read still comes before a faster later one
+
+
 # --- overlapping cards (fans and columns): found by their titles ---
 
 def _fixture_cards(n=3):

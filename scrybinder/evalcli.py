@@ -201,7 +201,7 @@ def main(argv=None):
         for r in db.execute("SELECT capture_path, final_id FROM scan_log WHERE final_id IS NOT NULL"):
             img = cv2.imread(r["capture_path"])
             if img is not None:
-                samples.append(("capturas", r["final_id"], ident.identify(img)))
+                samples.append(("capturas", r["final_id"], ident.identify(img, full=a.grid)))  # the grid tunes the name weight
         for p in sorted((ROOT / "data" / "test-photos").glob("*.JPG")):  # full real photos (detection + OCR + visual)
             res = identify_image(ident, decode(p.read_bytes()))[2]
             print(p.name, "->", res["candidates"][0]["name"] if res["candidates"] else "-", res["confidence"])
@@ -213,7 +213,7 @@ def main(argv=None):
             cid = rng.choice(by_era[era])
             img = _synth_photo(db, cid, seed)
             if img is not None:
-                samples.append((era, cid, _visual_only(ident, img) if a.visual_only else identify_image(ident, img)[2]))
+                samples.append((era, cid, _visual_only(ident, img) if a.visual_only else identify_image(ident, img, full=a.grid)[2]))
     else:
         return _final_sheet(db, ident)
     _report(db, samples)

@@ -8,6 +8,8 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from itertools import chain, islice
 from pathlib import Path
 
 import cv2
@@ -81,18 +83,30 @@ def _ocr(gray: np.ndarray, psm: int, scale: int, invert_try=True) -> tuple[str, 
     return best
 
 
+def _plain_read(gray: np.ndarray) -> tuple[str, float] | None:
+    d = pytesseract.image_to_data(cv2.copyMakeBorder(gray, 10, 10, 10, 10, cv2.BORDER_REPLICATE), lang="eng",
+                                  config="--psm 7", output_type=pytesseract.Output.DICT)
+    w = [(t, float(c)) for t, c in zip(d["text"], d["conf"]) if t.strip() and float(c) >= 0]
+    return (" ".join(t for t, _ in w), sum(c for _, c in w) / len(w)) if w else None
+
+
 def name_reads(card: np.ndarray):
-    """Name readings with several zones/pre-processings (most to least likely); the caller stops at the first good match."""
+    """Name readings with several zones/pre-processings (most to least likely); the caller stops at the first good match.
+    The first one is read alone (enough for an easy card); the others run in parallel and come out in the same order."""
+    jobs = []
     for zone in NAME_ZONES:
         gray = cv2.cvtColor(_crop(card, zone), cv2.COLOR_BGR2GRAY)
         big = cv2.resize(gray, None, fx=3, fy=3, interpolation=cv2.INTER_CUBIC)
-        yield _ocr(gray, psm=7, scale=3)  # Otsu, both polarities
-        for v in (big, 255 - big):  # plain grey: Tesseract binarises better than Otsu on gradient title bars
-            d = pytesseract.image_to_data(cv2.copyMakeBorder(v, 10, 10, 10, 10, cv2.BORDER_REPLICATE), lang="eng",
-                                          config="--psm 7", output_type=pytesseract.Output.DICT)
-            w = [(t, float(c)) for t, c in zip(d["text"], d["conf"]) if t.strip() and float(c) >= 0]
-            if w:
-                yield " ".join(t for t, _ in w), sum(c for _, c in w) / len(w)
+        jobs.append(partial(_ocr, gray, psm=7, scale=3))  # Otsu, both polarities
+        jobs += [partial(_plain_read, v) for v in (big, 255 - big)]  # plain grey: Tesseract binarises better than Otsu on gradient title bars
+    yield jobs[0]()
+    pool = ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 4), thread_name_prefix="name-ocr")  # not _POOL: read_bottom needs it
+    try:
+        for f in [pool.submit(j) for j in jobs[1:]]:
+            if r := f.result():
+                yield r
+    finally:  # the caller stopped early: drop what has not started, do not wait for the rest
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 _SLASH = re.compile(r"(?<!\d)(\d{1,4})\s*/\s*\d{1,4}(?!\d)")
@@ -312,31 +326,54 @@ class Identifier:
             pts += 1
         return pts
 
-    def identify(self, card: np.ndarray) -> dict:
-        """card = rectified 630x880 image. Also tries 180° if the name reads weakly."""
+    def identify(self, card: np.ndarray, full: bool = False) -> dict:
+        """card = rectified 630x880 image. Also tries 180° if the name reads weakly. With the visual index, artwork that settles
+        the answer skips the name retries, unless `full` asks for them."""
         if self._names is None:
             self._load()
-        bottom = _POOL.submit(read_bottom, card)  # the bottom strip does not depend on the name: read it while the name is being read
-        best = None
-        for rotated in (False, True):
-            img = cv2.rotate(card, cv2.ROTATE_180) if rotated else card
-            for text, conf in name_reads(img):
-                names = self.match_names(text)
-                score = names[0][1] if names else 0
-                if best is None or score > best[0]:
-                    best = (score, img, text, conf, names, rotated)
-                if score >= 92:
-                    break
-            if best[0] >= 92:
-                break
-        score, img, text, conf, names, rotated = best
         vis = self.vis()
+        bottom = _POOL.submit(read_bottom, card)  # the bottom strip does not depend on the name: read it while the name is being read
+        flipped = cv2.rotate(card, cv2.ROTATE_180)
+        best = None
 
         def bottom_of(oriented):  # the early read is valid for the upright card only (a rotation redoes it)
             return bottom.result() if oriented is card else read_bottom(oriented)
-        if vis is None:
-            return self._ocr_only(img, text, conf, score, names, rotated, bottom_of)
-        return self._with_visual(vis, img, text, conf, score, names, rotated, bottom_of)
+
+        def weigh(rotated, reads):  # keeps the best name read, stops at a good one
+            nonlocal best
+            for text, conf in reads:
+                names = self.match_names(text)
+                score = names[0][1] if names else 0
+                if best is None or score > best[0]:
+                    best = (score, flipped if rotated else card, text, conf, names, rotated)
+                if score >= 92:
+                    break
+
+        def answer():
+            score, img, text, conf, names, rotated = best
+            if vis is None:
+                return self._ocr_only(img, text, conf, score, names, rotated, bottom_of)
+            return self._with_visual(vis, img, text, conf, score, names, rotated, bottom_of, looks)
+
+        looks = {}  # visual lookups already made: the retries usually keep the same image, and on CPU each one takes about a second
+        sides = [name_reads(card), name_reads(flipped)]  # generators: nothing is read until asked
+        if vis is not None and not full:  # one read per side first: the artwork may not need more
+            heads = []
+            for rotated, reads in zip((False, True), sides):
+                heads.append(list(islice(reads, 1)))
+                weigh(rotated, heads[-1])
+                if best[0] >= 92:
+                    break
+            res = answer()
+            if best[0] >= 92 or res["visual"]["settled"]:
+                return res
+            sides = [chain(h, r) for h, r in zip(heads, sides)]  # the retries: same order as without the shortcut, nothing read twice
+            best = None
+        for rotated, reads in zip((False, True), sides):
+            weigh(rotated, reads)
+            if best[0] >= 92:
+                break
+        return answer()
 
     def _set_codes(self) -> set:
         if self._sets is None:
@@ -376,10 +413,14 @@ class Identifier:
                         "bottom_text": bottom["text"], "rotated": rotated, "spark": bottom.get("spark", False)},
                 "candidates": cands[:40], "confidence": confidence, **extra}
 
-    def _with_visual(self, vis, img, text, conf, score, names, rotated, bottom_of=read_bottom) -> dict:
+    def _with_visual(self, vis, img, text, conf, score, names, rotated, bottom_of=read_bottom, looks=None) -> dict:
         w = visual.weights()
         priors = self._priors()
-        scores, top_art, rot = vis.best_orientation(img, w, try_rotated=score < 85, sets=self.locked)
+        looks = {} if looks is None else looks
+        key = (id(img), score < 85)  # the two images live as long as `looks`
+        if key not in looks:
+            looks[key] = vis.best_orientation(img, w, try_rotated=score < 85, sets=self.locked)
+        scores, top_art, rot = looks[key]
         if rot is not None:
             img = cv2.rotate(img, rot)
             rotated = rotated != (rot == cv2.ROTATE_180)  # the 'rotated' field still means 180°
@@ -420,5 +461,9 @@ class Identifier:
         confidence = ("none" if not cands else "high" if margin >= w["hi_margin"] and top_art >= w["hi_art"]
                       else "medium" if margin >= w["mid_margin"] else "low")
         top = max((c["score"] for c in cands[:1]), default=0)
+        # settled: a good artwork and no other card close enough for a name read to overtake the first one
+        face = lambda c: c["name"].split(" // ")[0]  # noqa: E731
+        settled = bool(cands) and top_art >= w["rescue_art"] and not any(
+            face(c) != face(cands[0]) and c["total"] > cands[0]["total"] - w["name"] for c in cands)
         return self._result(text, conf, score, bottom, cands, top, rotated, confidence,
-                            visual={"top_art": round(top_art, 3), "margin": round(margin, 3)})
+                            visual={"top_art": round(top_art, 3), "margin": round(margin, 3), "settled": settled})
