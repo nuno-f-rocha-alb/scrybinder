@@ -4,6 +4,8 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+## [0.9.1] — 2026-12-27
+
 ### Added
 - The Collection page has the deck builder's card filters: rules text, type, colours and mana value, and can also be sorted by mana value or popularity. *Select all* and *Share* follow what the filters show ([#210](https://github.com/nuno-f-rocha-alb/scrybinder/issues/210)).
 - A deck has a *Description / synergy* field on its page ([#211](https://github.com/nuno-f-rocha-alb/scrybinder/issues/211)).
