@@ -127,11 +127,12 @@ def trade_doc(db, trade_id: int, prices: bool = False, note: str = "", title: st
 
 
 def collection_doc(db, ids=None, filters=None, prices: bool = False, locations: bool = False, note: str = "", title: str = "") -> dict:
-    """The rows `ids` (or those matching `filters`: q, set, location, finish, language). Proxies are left out. Equal cards in
-    several locations are one line unless `locations` is on."""
+    """The rows `ids` (or those matching `filters`: q, set, location, finish, language and the card filters text, colors, type,
+    cmc_min, cmc_max). Proxies are left out. Equal cards in several locations are one line unless `locations` is on."""
     if ids is None:
         f = filters or {}
-        ids = collection.matching_ids(db, f.get("q", ""), f.get("set", ""), f.get("location"), f.get("finish", ""), f.get("language", ""))
+        card = {k: f.get(k) for k in ("text", "colors", "type", "cmc_min", "cmc_max")}
+        ids = collection.matching_ids(db, f.get("q", ""), f.get("set", ""), f.get("location"), f.get("finish", ""), f.get("language", ""), **card)
     ids = list(dict.fromkeys(ids))
     rows = []
     for k in range(0, len(ids), 500):
