@@ -41,7 +41,7 @@ The full manual is the [user guide](docs/USER-GUIDE.md).
 Scrybinder is a hobby project. Read this before you rely on it:
 
 - **It is free and open source** (MIT), a fan project that is not affiliated with Wizards of the Coast or Scryfall, and there is no paid tier.
-- **Windows 10/11 is the supported platform:** it is what is tested by hand, and it has the installer and in-app updates. A **Linux** build is published, built in CI and not tested by hand, with no in-app updates. **macOS has no installer or build**: it runs from source and the tests run on it in CI.
+- **Windows 10/11 is the supported platform:** it is what is tested by hand, and it has the installer and in-app updates. A **Linux** build is published, built in CI and not tested by hand, with no in-app updates. **macOS has no installer or build**: it can be run from source, and it is not tested, by hand or in CI.
 - **The Windows builds are not code-signed**, so SmartScreen warns on first run. Compare the file with `SHA256SUMS` ([how](#download-and-install)).
 - **The download is big** (about 1.2 GB) because it ships Python, Tesseract, PyTorch for the CPU and the DINOv2 model. Updates are a few tens of MB.
 - **It needs a one-off set-up:** download the card database (~80 MB) and build the visual index. On a CPU the recommended *pilot* index takes about an hour; an NVIDIA GPU makes it much faster. Without the index it only has OCR to go on, and the right printing is found far less often (32 % against 85 % in our test).
@@ -103,7 +103,7 @@ Your collection, images and index are never touched. The package only works on t
 
 ### Linux and macOS
 
-**Linux** has a ready-made build, `Scrybinder-X.Y.Z-linux-x64.tar.gz` on the Releases page: extract it and run `Scrybinder/Scrybinder`. It is built in CI and nobody tests it by hand, and **it does not update itself**: to update, download the new tarball and extract it over the old folder (your data is kept in `~/.local/share/scrybinder`). **macOS** has no build; it works from source and the tests run on it in CI. See [Build from source](#build-from-source). Install Tesseract yourself (`sudo apt install tesseract-ocr`, `brew install tesseract`).
+**Linux** has a ready-made build, `Scrybinder-X.Y.Z-linux-x64.tar.gz` on the Releases page: extract it and run `Scrybinder/Scrybinder`. It is built in CI and nobody tests it by hand, and **it does not update itself**: to update, download the new tarball and extract it over the old folder (your data is kept in `~/.local/share/scrybinder`). **macOS** has no build and is not tested; you can run it from source. See [Build from source](#build-from-source). Install Tesseract yourself (`sudo apt install tesseract-ocr`, `brew install tesseract`).
 
 ## First steps
 
