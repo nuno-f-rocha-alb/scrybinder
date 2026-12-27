@@ -4,7 +4,7 @@ Scrybinder is a desktop app for managing a Magic: The Gathering collection. We w
 
 ## Supported environments
 
-- **Windows 10 and 11**, in the app window (it shows the interface with Microsoft Edge WebView2). From source it also runs in a normal browser, which is the easiest way to use your own screen reader, zoom or extensions. A Linux build is published and the tests run on Linux and macOS in CI, but those platforms are not tested by hand.
+- **Windows 10 and 11**, in the app window (it shows the interface with Microsoft Edge WebView2). From source it also runs in a normal browser, which is the easiest way to use your own screen reader, zoom or extensions. A Linux build is published and the tests run on Linux in CI, but it is not tested by hand. macOS is not tested.
 - The interface is in English.
 
 ## What we do

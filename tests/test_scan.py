@@ -240,7 +240,7 @@ def test_has_spark_on_the_list_cards_and_not_on_normal_cards():
         assert not identify.has_spark(vision.card_from_photo(img_of(name, seed=4))[0]), name
 
 
-# ponytail: Tesseract on Linux/macOS CI reads the synthetic collector number "151" as "181"; tuned on the Windows build only
+# ponytail: Tesseract on Linux/macOS reads the synthetic collector number "151" as "181"; tuned on the Windows build only
 @pytest.mark.skipif(sys.platform != "win32", reason="OCR of the synthetic collector number is Tesseract-build dependent")
 @needs_tess
 def test_the_list_spark_decides_between_plst_and_original(db):

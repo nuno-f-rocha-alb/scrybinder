@@ -6,6 +6,7 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ### Changed
 - Scanning is faster with the visual index, about three times with a graphics card and almost twice without one: the card name is read again only when the artwork does not settle the card, and those reads now run in parallel (also without the index).
+- The tests no longer run on macOS in CI (they were slow). macOS can still be run from source, untested.
 - The daily card data update is about four times faster, and the first import almost twice as fast.
 - Documentation: the README is now a short front page (what Scrybinder does, its status and limits, how to install it, and every network connection), and the manual moved to [docs/USER-GUIDE.md](docs/USER-GUIDE.md), with the Scan modes, spare cards, sets, backups, snapshots and the other features it was missing. `SECURITY.md`, `docs/DATA.md`, `docs/BUILDING.md`, `CONTRIBUTING.md`, `NOTICE.md` and `ACCESSIBILITY.md` were brought up to date, and the screenshots were retaken.
 

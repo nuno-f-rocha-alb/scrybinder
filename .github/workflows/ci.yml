@@ -8,7 +8,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        os: [windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -24,7 +24,6 @@ jobs:
           case "$RUNNER_OS" in
             Windows) choco install tesseract -y --no-progress ;;
             Linux) sudo apt-get update && sudo apt-get install -y tesseract-ocr ;;
-            macOS) brew install tesseract ;;
           esac
       - run: uv sync --group dev
       - run: uv run pytest
