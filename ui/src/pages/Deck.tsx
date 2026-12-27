@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { IconAlertTriangle, IconArrowLeft, IconBox, IconCheck, IconChecklist, IconCopy, IconDownload, IconEdit, IconListDetails, IconPlus, IconShare, IconStack2, IconTrash, IconUpload, IconX } from "@tabler/icons-react";
 import { api, eur, qs } from "../api";
 import { BOARDS, BOARD_LABEL, Board, Bracket, CardFilter, Deck as DeckT, bracketWarning, DeckCard as DeckCardT, DeckStats, editionOf, FORMATS, Format, GROUPS, GroupBy, Legality, OracleRow, Preview, SORTS, SortBy, VIEWS, View, groupCards, matchesFilter, resultPreview, toPreview } from "../decks";
-import { CardImg, FinishTag, Modal, cardmarketUrl, openExternal, scryfallUrl, useToast } from "../components/ui";
+import { CardImg, Field, FinishTag, Modal, cardmarketUrl, openExternal, scryfallUrl, useToast } from "../components/ui";
 import { MenuItem, useContextMenu } from "../components/contextmenu";
 import PrintingDialog from "../components/printings";
 import DeckPicker from "../components/deckpicker";
@@ -223,6 +223,13 @@ export default function Deck({ id, onBack, focusOracle, onOpenDeck }: { id: numb
             {FORMATS.map((f) => <option key={f} value={f}>{cap(f)}</option>)}
           </Select>
           {bracket?.applies && <BracketBadge info={bracket} onClick={() => setShowBrackets((v) => !v)} />}
+        </div>
+        <div className="mb-4">
+          <Field label="Description / synergy">
+            {/* uncontrolled: a reload keeps what is being typed; the key shows the new text when another deck loads */}
+            <textarea key={deck.id} className="field field-sizing-content block max-h-48 font-normal" rows={2} maxLength={5000} placeholder="What the deck does: its synergies and how it wins"
+              defaultValue={deck.description} onBlur={(e) => e.target.value.trim() !== deck.description && patchDeck({ description: e.target.value })} />
+          </Field>
         </div>
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <button className="btn-ghost" title="Reserve the free copies of your collection for the cards that still need them"

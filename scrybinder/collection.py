@@ -4,7 +4,7 @@ import io
 import json
 import re
 
-from . import decks
+from . import decks, oracle
 
 KEY = ("scryfall_id", "finish", "condition", "language", "location", "altered", "signed", "misprint", "proxy")
 EDITABLE = KEY[1:] + ("quantity", "purchase_price", "purchase_currency", "purchase_date", "notes")
@@ -121,7 +121,9 @@ def _locs(location) -> list[str]:
     return [] if location is None else [location] if isinstance(location, str) else list(location)
 
 
-def _filters(q="", set_code="", location=None, finish="", language=""):
+def _filters(q="", set_code="", location=None, finish="", language="", **card):
+    """The WHERE of everything that acts on "what is filtered". `card`: the filters of `oracle.conditions`; when one is set, a row
+    whose card has no oracle entry is left out."""
     w, p = [], []
     if _fts(q):
         w.append("k.rowid IN (SELECT rowid FROM cards_fts WHERE cards_fts MATCH ?)")
@@ -135,12 +137,15 @@ def _filters(q="", set_code="", location=None, finish="", language=""):
         w.append("c.finish=?"); p.append(finish)
     if language:
         w.append("c.language=?"); p.append(language)
+    cw, cp = oracle.conditions(**card)
+    if cw:
+        w.append(f"k.oracle_id IN (SELECT o.oracle_id FROM oracle_cards o WHERE {' AND '.join(cw)})"); p += cp
     return ("WHERE " + " AND ".join(w)) if w else "", p
 
 
-def matching_ids(db, q="", set_code="", location=None, finish="", language="") -> list[int]:
+def matching_ids(db, q="", set_code="", location=None, finish="", language="", **card) -> list[int]:
     """Ids of every row matching the filter (for 'select all' without loading the rows)."""
-    where, p = _filters(q, set_code, location, finish, language)
+    where, p = _filters(q, set_code, location, finish, language, **card)
     return [r[0] for r in db.execute(f"SELECT c.id FROM collection c JOIN cards k ON k.id=c.scryfall_id {where}", p)]
 
 
@@ -164,14 +169,18 @@ GROUPS = {
 _JOIN_KEY = ("scryfall_id", "finish", "condition", "language", "altered", "signed", "misprint", "proxy")  # KEY without the location
 
 
-def search(db, q="", set_code="", location=None, finish="", language="", sort="name", limit=100, offset=0, group="location"):
+def search(db, q="", set_code="", location=None, finish="", language="", sort="name", limit=100, offset=0, group="location", **card):
     """The rows of the collection, ordered by `group` and then `sort`. Unless grouped by location, rows that differ only by their
-    location are one result: it has the first row's fields, `quantity` summed, and `places` (every row: id, location, quantity)."""
-    where, p = _filters(q, set_code, location, finish, language)
+    location are one result: it has the first row's fields, `quantity` summed, and `places` (every row: id, location, quantity).
+    `card`: the card filters (see `_filters`)."""
+    where, p = _filters(q, set_code, location, finish, language, **card)
     label, gorder, gjoin = GROUPS.get(group, GROUPS["location"])
     joined = group in GROUPS and group != "location"
+    if sort in ("cmc", "popularity"):
+        gjoin = _ORACLE  # the same join the groups by colour and type use, so never twice
     order = {"name": "k.name, k.set_code", "added": "MAX(c.added_at) DESC" if joined else "c.added_at DESC", "price": f"({_PRICE}) DESC NULLS LAST",
-             "set": "k.set_code, CAST(k.collector_number AS INTEGER)"}.get(sort, "k.name")
+             "set": "k.set_code, CAST(k.collector_number AS INTEGER)", "cmc": "o.cmc NULLS LAST, k.name",
+             "popularity": "o.edhrec_rank NULLS LAST, k.name"}.get(sort, "k.name")
     base = f"FROM collection c JOIN cards k ON k.id=c.scryfall_id {gjoin} {where}"
     by = " GROUP BY " + ", ".join(f"c.{k}" for k in _JOIN_KEY) if joined else ""
     lead = db.execute(f"SELECT MIN(c.id) AS id, {label} AS grp {base}{by} ORDER BY {gorder}, {order}, MIN(c.id) LIMIT ? OFFSET ?" if joined else
@@ -193,9 +202,8 @@ def search(db, q="", set_code="", location=None, finish="", language="", sort="n
     places = {}
     if joined and out:  # every row (that matches the filters) of the printings on this page
         sids = list({r["scryfall_id"] for r in out})
-        w2, p2 = _filters(q, set_code, location, finish, language)
         for r in db.execute(f"SELECT c.* FROM collection c JOIN cards k ON k.id=c.scryfall_id"
-                            f" {w2 + (' AND ' if w2 else 'WHERE ')}c.scryfall_id IN ({','.join('?' * len(sids))}) ORDER BY c.location, c.id", p2 + sids):
+                            f" {where + (' AND ' if where else 'WHERE ')}c.scryfall_id IN ({','.join('?' * len(sids))}) ORDER BY c.location, c.id", p + sids):
             places.setdefault(tuple(r[k] for k in _JOIN_KEY), []).append(dict(r))  # the whole row: the editor can switch to it
     held = {}
     for u in decks.users(db, [pl["id"] for r in out for pl in places.get(tuple(r[k] for k in _JOIN_KEY), [])] + ids):  # which decks hold copies of each row
@@ -306,17 +314,19 @@ def _number_key(cn) -> tuple:
     return (int(m.group()) if m else 0, cn or "")
 
 
-def set_missing(db, set_code: str, group: bool = False, location=None) -> dict:
+def set_missing(db, set_code: str, group: bool = False, location=None, **card) -> dict:
     """The printings of a set you do not own (real copies only, within `location` if given), as `set_progress` counts a set:
-    non-digital printings; `group` treats a card with any printing owned as owned and lists one printing (the cheapest) of the rest."""
+    non-digital printings; `group` treats a card with any printing owned as owned and lists one printing (the cheapest) of the rest. `card`: the card filters."""
     code = (set_code or "").lower()
     locs = _locs(location)
     where = " AND c.location IN (" + ",".join("?" * len(locs)) + ")" if locs else ""
     same = "COALESCE(k2.oracle_id,k2.id)=COALESCE(k.oracle_id,k.id)" if group else "k2.id=k.id"
+    cw, cp = oracle.conditions(**card)
+    only = f" AND k.oracle_id IN (SELECT o.oracle_id FROM oracle_cards o WHERE {' AND '.join(cw)})" if cw else ""
     rows = db.execute(
         "SELECT k.id, k.oracle_id, k.name, k.collector_number, k.rarity, k.set_name, COALESCE(k.eur, k.eur_foil, k.eur_etched) AS price FROM cards k"
         " WHERE k.set_code=? AND k.digital=0 AND NOT EXISTS (SELECT 1 FROM collection c JOIN cards k2 ON k2.id=c.scryfall_id"
-        f" WHERE c.proxy=0 AND k2.set_code=k.set_code AND {same}{where}) ORDER BY k.released_at DESC", [code, *locs]).fetchall()
+        f" WHERE c.proxy=0 AND k2.set_code=k.set_code AND {same}{where}){only} ORDER BY k.released_at DESC", [code, *locs, *cp]).fetchall()
     pick = {}
     for r in rows:  # newest first: on a price tie the newest printing stays
         key = (r["oracle_id"] or r["id"]) if group else r["id"]
