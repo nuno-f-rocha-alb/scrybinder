@@ -22,6 +22,8 @@ photo / frame
 
 Tesseract reads the name from several zones and pre-processings (modern, borderless/showcase, glare-damaged), the bottom strip for the collector number and set code, and a small detector looks for the **spark** symbol that marks The List cards. The name is fuzzy-matched (RapidFuzz) against every non-digital card name in the database. OCR alone resolves most modern cards, but cannot read old decorative fonts, foreign text or foils.
 
+With the visual index, the name is first read once. The other zones and pre-processings (run in parallel) are tried only when the artwork does not settle the card: it matches weakly, or a card with another name scores almost as high.
+
 ## 3. Visual matching
 
 A local index holds two 768-d vectors per card face from **DINOv2 ViT-B/14**: one for the whole card (frame, layout) and one for the artwork crop. The crop box is calibrated per frame era (1993, 1997, 2003, 2015+, borderless) by aligning Scryfall's own `art_crop` images with the card images. A capture is embedded in the same way — with all candidate crop boxes — and compared by cosine similarity (a matrix product; no approximate-nearest-neighbour library is needed at ~110k rows).
