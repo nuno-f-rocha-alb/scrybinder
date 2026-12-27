@@ -1,4 +1,4 @@
-/** Types of the deck API and the grouping of a deck list. */
+/** Types of the deck API, the search and order of the decks, and the grouping of a deck list. */
 export const FORMATS = ["commander", "standard", "pioneer", "modern", "legacy", "vintage", "pauper", "casual"] as const;
 export type Format = (typeof FORMATS)[number];
 export type Board = "main" | "side" | "commander" | "maybe";
@@ -39,8 +39,22 @@ export function bracketWarning(prev: Bracket | null, next: Bracket | null): stri
   return null;
 }
 export type DeckSummary = { cards: number; assigned: number; available: number; missing: number; proxies: number; cost_to_complete: number };
-export type DeckInfo = { id: number; name: string; format: Format; description: string; folder_id: number | null; summary: DeckSummary; cover?: string | null; bracket_target?: number | null; bracket?: { bracket: number; label: string } };
+export type DeckInfo = { id: number; name: string; format: Format; description: string; created_at: string; folder_id: number | null; summary: DeckSummary; cover?: string | null; bracket_target?: number | null; bracket?: { bracket: number; label: string } };
 export type Folder = { id: number; name: string; decks: number };
+export type DeckSort = "changed" | "name" | "newest" | "cost";
+export const DECK_SORTS: { id: DeckSort; label: string }[] = [
+  { id: "changed", label: "Last changed" }, { id: "name", label: "Name" }, { id: "newest", label: "Newest" }, { id: "cost", label: "Cost to complete" },
+];
+const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();  // no case, no accents
+/** The decks whose name or description holds `q` and that are of `format` ("" = any), ordered by `sort`; "changed" keeps the server's order. */
+export function listDecks(decks: DeckInfo[], q: string, format: Format | "", sort: DeckSort): DeckInfo[] {
+  const find = plain(q.trim());
+  const out = decks.filter((d) => (!format || d.format === format) && (plain(d.name).includes(find) || plain(d.description).includes(find)));
+  if (sort === "name") out.sort((a, b) => a.name.localeCompare(b.name));
+  else if (sort === "newest") out.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id - a.id);
+  else if (sort === "cost") out.sort((a, b) => b.summary.cost_to_complete - a.summary.cost_to_complete);
+  return out;
+}
 export type Deck = DeckInfo & { cards: DeckCard[] };
 export type Problem = { severity: "error" | "warning"; card: string | null; rule: string; message: string };
 export type Legality = { problems: Problem[]; counts: { main: number; side: number; commander: number }; game_changers: number; legal: boolean };

@@ -9,7 +9,7 @@ import webbrowser
 from urllib.parse import urlparse
 from pathlib import Path
 
-from fastapi import Body, FastAPI, HTTPException, Query, Request
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -565,9 +565,13 @@ def create_app(db=None, token: str | None = None, allowed_hosts: set[str] | None
                 pass
         return collection.set_progress(db, location, q, hide_empty, group)
 
+    def card_filters(text: str = "", colors: str = "", type: str = "", cmc_min: str = "", cmc_max: str = "") -> dict:
+        """The card filters, declared once: the list and the ids behind "Select all" (bulk delete) must never differ."""
+        return dict(text=text, colors=colors, type=type, cmc_min=cmc_min, cmc_max=cmc_max)
+
     @app.get("/api/sets/{code}/missing")
-    def set_missing(code: str, group: bool = False, location: list[str] | None = Query(None), format: str = "json"):
-        sm = _wrap(collection.set_missing, db, code, group, location)
+    def set_missing(code: str, group: bool = False, location: list[str] | None = Query(None), format: str = "json", card: dict = Depends(card_filters)):
+        sm = _wrap(collection.set_missing, db, code, group, location, **card)
         if format == "text":
             return Response(collection.set_missing_text(sm), media_type="text/plain; charset=utf-8",
                             headers={"Content-Disposition": f'attachment; filename="scrybinder-missing-{sm["set_code"]}.txt"'})
@@ -588,8 +592,8 @@ def create_app(db=None, token: str | None = None, allowed_hosts: set[str] | None
     # --- collection ---
     @app.get("/api/collection")
     def coll(q: str = "", set: str = "", location: list[str] | None = Query(None), finish: str = "", language: str = "",
-             sort: str = "name", limit: int = 100, offset: int = 0, group: str = "location"):
-        return collection.search(db, q, set, location, finish, language, sort, min(limit, 100000), offset, group)
+             sort: str = "name", limit: int = 100, offset: int = 0, group: str = "location", card: dict = Depends(card_filters)):
+        return _wrap(collection.search, db, q, set, location, finish, language, sort, min(limit, 100000), offset, group, **card)
 
     @app.get("/api/collection/spare")
     def collection_spare(format: str = "json", keep: int = 0):
@@ -676,7 +680,7 @@ def create_app(db=None, token: str | None = None, allowed_hosts: set[str] | None
 
     @app.post("/api/decks")
     def decks_create(body: dict = Body(...)):
-        return {"id": _wrap(decks.create, db, body.get("name"), body.get("format") or "casual", body.get("description") or "", body.get("folder_id"))}
+        return {"id": _wrap(decks.create, db, body.get("name"), body.get("format") or "casual", body.get("description"), body.get("folder_id"))}
 
     @app.get("/api/deck-folders")
     def deck_folders():
@@ -1011,8 +1015,9 @@ def create_app(db=None, token: str | None = None, allowed_hosts: set[str] | None
         return {"ok": True}
 
     @app.get("/api/collection/ids")
-    def coll_ids(q: str = "", set: str = "", location: list[str] | None = Query(None), finish: str = "", language: str = ""):
-        return {"ids": collection.matching_ids(db, q, set, location, finish, language)}
+    def coll_ids(q: str = "", set: str = "", location: list[str] | None = Query(None), finish: str = "", language: str = "",
+                 card: dict = Depends(card_filters)):
+        return {"ids": _wrap(collection.matching_ids, db, q, set, location, finish, language, **card)}
 
     @app.post("/api/collection/bulk")
     def coll_bulk(release: bool = False, body: dict = Body(...)):

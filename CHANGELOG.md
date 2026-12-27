@@ -4,6 +4,11 @@ All notable changes are documented here. The format follows [Keep a Changelog](h
 
 ## [Unreleased]
 
+### Added
+- The Collection page has the deck builder's card filters: rules text, type, colours and mana value, and can also be sorted by mana value or popularity. *Select all* and *Share* follow what the filters show ([#210](https://github.com/nuno-f-rocha-alb/scrybinder/issues/210)).
+- A deck has a *Description / synergy* field on its page ([#211](https://github.com/nuno-f-rocha-alb/scrybinder/issues/211)).
+- The Decks page can search decks by name or description, filter them by format and sort them by last change, name, age or cost to complete ([#212](https://github.com/nuno-f-rocha-alb/scrybinder/issues/212)).
+
 ### Changed
 - Scanning is faster with the visual index, about three times with a graphics card and almost twice without one: the card name is read again only when the artwork does not settle the card, and those reads now run in parallel (also without the index).
 - The daily card data update is about four times faster, and the first import almost twice as fast.

@@ -15,6 +15,7 @@ import CardDetails, { CardInfoLoader } from "../components/carddetails";
 import { CardmarketLink } from "../components/cardmarketpicker";
 import LocationPicker from "../components/locationpicker";
 import PrintingDialog from "../components/printings";
+import CardFilters, { cardParams, FiltersButton, hasCardFilters, NO_CARD_FILTERS } from "../components/cardfilters";
 
 const ALL = 100000;  // the whole collection at once: the images load as they scroll into view
 const placeName = (l: string) => l || "(no location)";
@@ -37,6 +38,8 @@ export default function Collection({ initialSet, initialLocation, onOpenDeck }: 
   const setGroupBy = (g: GroupBy) => { setGroupByState(g); try { localStorage.setItem("scrybinder.groupby", g); } catch { /* no storage */ } };
   const [prog, setProg] = useState<{ owned: number; total: number; percent: number } | null>(null);
   const [finish, setFinish] = useState("");
+  const [filters, setFilters] = useState(NO_CARD_FILTERS);  // rules text, type, mana value, colours
+  const [more, setMore] = useState(false);  // the filter fields are open
   const [sort, setSort] = useState("name");
   const [view, setView] = useState<"grid" | "table">(() => (localStorage.getItem("scrybinder.view") as "grid") || "grid");
   const [data, setData] = useState<Coll | null>(null);
@@ -53,6 +56,7 @@ export default function Collection({ initialSet, initialLocation, onOpenDeck }: 
   const [merging, setMerging] = useState<string[] | null>(null);  // the locations being merged, in the order they were picked
   const lastPick = useRef<number | null>(null);
   const filterKey = useRef("");
+  const loadSeq = useRef(0);
   const { toast, node } = useToast();
   const [newLoc, setNewLoc] = useState<string | null>(null);  // the name being typed in the "New location" dialog
   const menu = useContextMenu();
@@ -61,9 +65,11 @@ export default function Collection({ initialSet, initialLocation, onOpenDeck }: 
 
   const loadLocs = useCallback(() => api<Loc[]>("/locations").then(setLocs).catch(() => {}), []);
   const load = useCallback(() => {
-    api<Coll>("/collection?" + qsl({ q, set: setCode, finish, sort, limit: ALL, group: groupBy }, locations)).then(setData).catch((e) => toast(e.message, true));
+    const n = ++loadSeq.current;  // a slower earlier answer must not replace a newer one: bulk actions work on what is shown
+    api<Coll>("/collection?" + qsl({ q, set: setCode, finish, ...cardParams(filters), sort, limit: ALL, group: groupBy }, locations))
+      .then((r) => { if (n === loadSeq.current) setData(r); }).catch((e) => toast(e.message, true));
     loadLocs();
-  }, [q, setCode, locations, finish, sort, groupBy]);
+  }, [q, setCode, locations, finish, filters, sort, groupBy]);
   useEffect(() => { const t = setTimeout(load, 150); return () => clearTimeout(t); }, [load]);
   useEffect(() => {
     if (!setCode) { setProg(null); return; }
@@ -73,11 +79,11 @@ export default function Collection({ initialSet, initialLocation, onOpenDeck }: 
   useEffect(() => {
     if (!setCode || !showMissing) { setMissing([]); return; }
     let live = true;  // a slower earlier answer must not replace a newer one
-    api<{ missing: typeof missing }>(`/sets/${setCode}/missing?` + qsl({ group: group ? "true" : "false" }, locations))
+    api<{ missing: typeof missing }>(`/sets/${setCode}/missing?` + qsl({ group: group ? "true" : "false", ...cardParams(filters) }, locations))
       .then((r) => live && setMissing(r.missing)).catch(() => live && setMissing([]));
     return () => { live = false; };
-  }, [setCode, showMissing, group, locations, data?.total_cards]);
-  useEffect(() => { setSel(new Set()); lastPick.current = null; }, [q, setCode, locations, finish, groupBy]);  // the selection belongs to the current filter
+  }, [setCode, showMissing, group, locations, filters, data?.total_cards]);
+  useEffect(() => { setSel(new Set()); lastPick.current = null; }, [q, setCode, locations, finish, filters, groupBy]);  // the selection belongs to the current filter
   useEffect(() => {
     if (!selecting) return;
     const h = (e: KeyboardEvent) => { if (e.key === "Escape" && !bulk && !edit && !delIds) { setSel(new Set()); setSelecting(false); } };
@@ -86,7 +92,7 @@ export default function Collection({ initialSet, initialLocation, onOpenDeck }: 
   }, [selecting, bulk, edit, delIds]);
 
   const rows = data?.rows ?? [];
-  filterKey.current = JSON.stringify([q, setCode, locations, finish]);
+  filterKey.current = JSON.stringify([q, setCode, locations, finish, filters]);
   const isSel = (r: Row) => r.places.every((p) => sel.has(p.id));
   const sections = useMemo(() => {  // the server orders by group, so a group is a run of rows
     const out: { key: string; label: string; items: { r: Row; i: number }[] }[] = [];
@@ -113,7 +119,7 @@ export default function Collection({ initialSet, initialLocation, onOpenDeck }: 
   };
   const selectAll = () => {
     const key = filterKey.current;
-    api<{ ids: number[] }>("/collection/ids?" + qsl({ q, set: setCode, finish }, locations))
+    api<{ ids: number[] }>("/collection/ids?" + qsl({ q, set: setCode, finish, ...cardParams(filters) }, locations))
       .then((r) => { if (key === filterKey.current) setSel(new Set(r.ids)); })  // the filter changed meanwhile: discard
       .catch((e) => toast(e.message, true));
   };
@@ -172,6 +178,7 @@ export default function Collection({ initialSet, initialLocation, onOpenDeck }: 
             <IconSearch className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-mute" />
             <input className="field w-60 pl-9" placeholder="Search by name…" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search" />
           </div>
+          <FiltersButton active={hasCardFilters(filters)} open={more} onClick={() => setMore((v) => !v)} />
           <button className="btn-ghost" title="Copies that are in no deck: your trade binder" onClick={() => setSpareView(true)}><IconCards className="size-4" />Spare cards</button>
           <LocationPicker locs={locs} value={locations} onChange={setLocations} onRemove={setDelLoc} onMerge={setMerging} />
           <button className="btn-ghost" title="Make a location, empty, to move cards into" onClick={() => setNewLoc("")}><IconFolderPlus className="size-4" />New location</button>
@@ -183,6 +190,7 @@ export default function Collection({ initialSet, initialLocation, onOpenDeck }: 
             <Select className="field w-auto" value={sort} onChange={(e) => setSort(e.target.value)}>
               <option value="name">Name</option><option value="set">Set</option>
               <option value="price">Price</option><option value="added">Most recent</option>
+              <option value="cmc">Mana value</option><option value="popularity">Popularity</option>
             </Select></label>
           <label className="flex items-center gap-1.5 text-xs text-mute" title="Cards that are in several locations are one card, except when grouped by location">Group
             <Select className="field w-auto" value={groupBy} onChange={(e) => setGroupBy(e.target.value as GroupBy)}>
@@ -201,6 +209,12 @@ export default function Collection({ initialSet, initialLocation, onOpenDeck }: 
         </div>
       </div>
 
+      {more && (
+        <div className="mb-4 grid gap-3 rounded-xl border border-line bg-surface p-3 sm:grid-cols-2 lg:grid-cols-3">
+          <CardFilters value={filters} onChange={setFilters} canClear={hasCardFilters(filters)} onClear={() => setFilters(NO_CARD_FILTERS)} />
+        </div>
+      )}
+
       {setCode && (
         <div className="mb-4 flex flex-wrap items-center gap-4">
           <button onClick={() => setSetCode("")} className="inline-flex cursor-pointer items-center gap-2 rounded-full border border-accent/40 bg-accent-soft px-3 py-1 text-sm text-accent">
@@ -218,7 +232,7 @@ export default function Collection({ initialSet, initialLocation, onOpenDeck }: 
 
       {data && data.rows.length === 0 && (
         <div className="rounded-2xl border border-dashed border-line p-16 text-center text-mute">
-          {q || locations.length || finish ? "No cards match these filters." : "Your collection is empty. Add cards or import a ManaBox CSV."}
+          {q || locations.length || finish || hasCardFilters(filters) ? "No cards match these filters." : "Your collection is empty. Add cards or import a ManaBox CSV."}
         </div>
       )}
 
@@ -304,7 +318,7 @@ export default function Collection({ initialSet, initialLocation, onOpenDeck }: 
         onShare={() => setSharing(true)} onList={() => setToList({ payload: { collection_ids: [...sel] }, what: `${sel.size} selected ${sel.size === 1 ? "row" : "rows"}` })} onEdit={() => setBulk("edit")} onDelete={() => setBulk("delete")} onExit={() => { setSelecting(false); setSel(new Set()); }} />}
       {toList && <AddToList payload={toList.payload} what={toList.what} onClose={() => setToList(null)} onDone={(m) => { setToList(null); setSel(new Set()); setSelecting(false); toast(m); }} />}
       {sharing && <ShareDialog collection title={locations.length === 1 && locations[0] ? locations[0] : "Collection"} onClose={() => setSharing(false)}
-        spec={sel.size ? { kind: "collection", ids: [...sel] } : { kind: "collection", filters: { q, set: setCode, location: locations, finish } }} />}
+        spec={sel.size ? { kind: "collection", ids: [...sel] } : { kind: "collection", filters: { q, set: setCode, location: locations, finish, ...cardParams(filters) } }} />}
       {bulk === "edit" && <BulkEdit ids={[...sel]} locations={locs.map((l) => l.location).filter(Boolean)} onClose={() => setBulk(null)} onDone={bulkDone} />}
       {bulk === "delete" && <BulkDelete ids={[...sel]} preview={rows.filter(isSel).slice(0, 6).map((r) => `${r.quantity}× ${r.name} (${r.set_code.toUpperCase()})`)} onClose={() => setBulk(null)} onDone={bulkDone} />}
       {delIds && <BulkDelete ids={delIds.ids} preview={delIds.preview} onClose={() => setDelIds(null)} onDone={bulkDone} />}

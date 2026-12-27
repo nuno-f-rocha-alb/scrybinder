@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Select } from "../components/select";
-import { IconShoppingCart, IconAlertTriangle, IconCheck, IconChevronRight, IconFolder, IconFolderPlus, IconPencil, IconPlus, IconTrash } from "@tabler/icons-react";
+import { IconShoppingCart, IconAlertTriangle, IconCheck, IconChevronRight, IconFolder, IconFolderPlus, IconPencil, IconPlus, IconSearch, IconTrash } from "@tabler/icons-react";
 import { api, eur, img } from "../api";
-import { DeckInfo, FORMATS, Folder, Format, Legality, exportDeckList } from "../decks";
+import { DECK_SORTS, DeckInfo, DeckSort, FORMATS, Folder, Format, Legality, exportDeckList, listDecks } from "../decks";
 import { MenuItem, useContextMenu } from "../components/contextmenu";
 import { Field, Modal, useToast } from "../components/ui";
 import Deck from "./Deck";
@@ -83,12 +83,17 @@ export default function Decks({ target }: { target?: { deckId: number; oracleId?
   const [folderDialog, setFolderDialog] = useState<{ id?: number; name: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
   const [folded, toggle] = useFolded();
+  const [query, setQuery] = useState("");
+  const [only, setOnly] = useState<Format | "">("");
+  const [sort, setSort] = useState<DeckSort>(() => { try { return DECK_SORTS.find((s) => s.id === localStorage.getItem("scrybinder.decksort"))?.id ?? "changed"; } catch { return "changed"; } });
+  const search = useRef<HTMLInputElement>(null);
   const [err, setErr] = useState("");
   const { toast, node } = useToast();
 
   // the legality of the decks is asked again only when the list is (re)opened: moving a deck or editing a folder does not change it
   const load = (legality = false) => Promise.all([api<DeckInfo[]>("/decks"), api<Folder[]>("/deck-folders")]).then(([d, f]) => {
     setDecks(d); setFolders(f);
+    setOnly((cur) => (d.some((x) => x.format === cur) ? cur : ""));  // the last deck of the filtered format is gone
     if (legality) d.filter((x) => x.format !== "casual").forEach((x) => api<Legality>(`/decks/${x.id}/legality`).then((l) => setLegal((m) => ({ ...m, [x.id]: l }))).catch(() => {}));
   }).catch((e) => setErr(e.message));
   useEffect(() => { if (open === null) load(true); }, [open]);
@@ -138,18 +143,22 @@ export default function Decks({ target }: { target?: { deckId: number; oracleId?
       {list.map((d) => <DeckCard key={d.id} d={d} legality={legal[d.id]} folders={folders} onOpen={() => setOpen(d.id)} onMove={(to) => move(d, to)} onMenu={(e) => menu.open(e, deckMenu(d))} />)}
     </div>
   );
-  const unfiled = decks?.filter((d) => d.folder_id === null) ?? [];
+  const pickSort = (s: DeckSort) => { setSort(s); try { localStorage.setItem("scrybinder.decksort", s); } catch { /* no storage */ } };
+  const shown = listDecks(decks ?? [], query, only, sort);
+  const filtering = !!decks?.length && (query.trim() !== "" || only !== "");  // with no deck there are no controls, and every folder shows
+  const unfiled = shown.filter((d) => d.folder_id === null);
   const section = (key: string, title: React.ReactNode, count: number, body: React.ReactNode, actions?: React.ReactNode) => (
     <section key={key} className="mb-6" aria-label={typeof title === "string" ? title : undefined}>
       <div className="mb-3 flex items-center gap-2 border-b border-line pb-1.5">
-        <button className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-expanded={!folded.has(key)} onClick={() => toggle(key)}>
-          <IconChevronRight className={`size-4 shrink-0 text-mute transition-transform ${folded.has(key) ? "" : "rotate-90"}`} aria-hidden />
+        {/* while filtering every section is open and the remembered folding is left alone */}
+        <button className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 text-left text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-default" disabled={filtering} aria-expanded={filtering || !folded.has(key)} onClick={() => toggle(key)}>
+          <IconChevronRight className={`size-4 shrink-0 text-mute transition-transform ${!filtering && folded.has(key) ? "" : "rotate-90"}`} aria-hidden />
           <IconFolder className="size-4 shrink-0 text-mute" aria-hidden /><span className="truncate">{title}</span>
           <span className="text-xs font-normal text-mute">{count}</span>
         </button>
         {actions}
       </div>
-      {!folded.has(key) && body}
+      {(filtering || !folded.has(key)) && body}
     </section>
   );
 
@@ -158,7 +167,7 @@ export default function Decks({ target }: { target?: { deckId: number; oracleId?
       <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Decks</h1>
-          {decks && <p className="mt-1 text-sm text-mute">{decks.length} {decks.length === 1 ? "deck" : "decks"}{folders.length ? ` · ${folders.length} ${folders.length === 1 ? "folder" : "folders"}` : ""}</p>}
+          {decks && <p className="mt-1 text-sm text-mute" role="status">{filtering && `${shown.length} of `}{decks.length} {decks.length === 1 ? "deck" : "decks"}{folders.length ? ` · ${folders.length} ${folders.length === 1 ? "folder" : "folders"}` : ""}</p>}
         </div>
         <div className="flex gap-2">
           <button className="btn-ghost" onClick={() => setShopping(true)}><IconShoppingCart className="size-4" />Shopping list</button>
@@ -175,10 +184,34 @@ export default function Decks({ target }: { target?: { deckId: number; oracleId?
       {decks && decks.length === 0 && !folders.length && (
         <div className="rounded-2xl border border-dashed border-line p-16 text-center text-mute">No decks yet. Create one to start building.</div>
       )}
+      {decks && decks.length > 0 && (
+        <div className="mb-5 flex flex-wrap items-center gap-2">
+          <div className="relative">
+            <IconSearch className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-mute" aria-hidden />
+            <input ref={search} className="field w-60 pl-9" placeholder="Search name or description…" aria-label="Search decks" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") setQuery(""); }} />
+          </div>
+          <Select className="field w-auto" aria-label="Format" value={only} onChange={(e) => setOnly(e.target.value as Format | "")}>
+            <option value="">All formats</option>
+            {FORMATS.filter((f) => decks.some((d) => d.format === f)).map((f) => <option key={f} value={f}>{label(f)}</option>)}
+          </Select>
+          <label className="flex items-center gap-1.5 text-xs text-mute">Sort
+            <Select className="field w-auto" aria-label="Sort" value={sort} onChange={(e) => pickSort(e.target.value as DeckSort)}>
+              {DECK_SORTS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+            </Select>
+          </label>
+        </div>
+      )}
+      {filtering && !shown.length && (
+        <div className="rounded-2xl border border-dashed border-line p-16 text-center text-mute">
+          <p className="mb-3">No decks match.</p>
+          <button className="btn-ghost" onClick={() => { setQuery(""); setOnly(""); search.current?.focus(); }}>Clear search and filter</button>
+        </div>
+      )}
       {decks && !folders.length && grid(unfiled)}
       {decks && folders.length > 0 && <>
         {folders.map((f) => {
-          const inside = decks.filter((d) => d.folder_id === f.id);
+          const inside = shown.filter((d) => d.folder_id === f.id);
+          if (filtering && !inside.length) return null;
           return section(String(f.id), f.name, inside.length,
             inside.length ? grid(inside) : <p className="rounded-xl border border-dashed border-line p-6 text-center text-sm text-mute">Empty folder. Move a deck here from its folder menu.</p>,
             <span className="flex shrink-0 items-center gap-1">
