@@ -12,6 +12,7 @@ from . import brackets, cardmarket, deckrules, deckstats, spellbook
 FORMATS = ("commander", "standard", "pioneer", "modern", "legacy", "vintage", "pauper", "casual")
 BOARDS = ("main", "side", "commander", "maybe")  # maybe never counts towards size, legality or statistics
 TAG_MAX = 30
+DESCRIPTION_MAX = 5000  # the textarea's maxLength in Deck.tsx
 PROXY = "proxy"  # defined tag: the card is in the deck but is not a real copy
 LOC_PREFIX = "Deck: "  # every deck is also a collection location, named after it; the prefix is reserved
 
@@ -57,6 +58,15 @@ def _tags(tags) -> list[str]:
         if t not in out:
             out.append(t)
     return out
+
+
+def _description(v) -> str:
+    if not isinstance(v, str):
+        raise ValueError("the description must be text")
+    v = v.strip()
+    if len(v) > DESCRIPTION_MAX:
+        raise ValueError(f"a description can have at most {DESCRIPTION_MAX} characters")
+    return v
 
 
 def _check(format=None, board=None):
@@ -178,9 +188,10 @@ def create(db, name: str, format: str = "casual", description: str = "", folder_
         raise ValueError("a deck needs a name")
     _check(format=format)
     _folder_ok(db, folder_id)
+    description = _description("" if description is None else description)
     with db:
         return db.execute("INSERT INTO decks (name, format, description, folder_id) VALUES (?,?,?,?)",
-                          (name, format, description or "", folder_id)).lastrowid
+                          (name, format, description, folder_id)).lastrowid
 
 
 def get(db, deck_id: int) -> dict:
@@ -212,6 +223,8 @@ def update(db, deck_id: int, **fields) -> None:
     target = {"bracket_target": fields["bracket_target"]} if "bracket_target" in fields else {}  # None clears the target bracket
     fields = {k: v for k, v in fields.items() if k in ("name", "format", "description") and v is not None}
     _check(format=fields.get("format"))
+    if "description" in fields:
+        fields["description"] = _description(fields["description"])
     if target:
         t = target["bracket_target"]
         if t is not None and not (type(t) is int and 1 <= t <= 5):
